@@ -79,6 +79,11 @@ listed as NOT MATCHED and skipped, never guessed. Fix those by renaming the vide
 adding `pairs: {"video.mp4": "Tabish Tariq"}` under `auto`. Recordings in the export without a video are listed as
 "no video yet" and skipped. Add the video later and run again.
 
+## Updating to the latest code
+
+Double-click `update.bat` in this folder, or run it from a terminal. It downloads the latest version from GitHub,
+overwrites the code files, keeps your `.venv`, and reinstalls. No git needed.
+
 ## Prepare your data
 
 ```
