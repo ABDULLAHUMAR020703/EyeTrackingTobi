@@ -17,6 +17,7 @@ CANDIDATES = {
     "gaze_x": ["gaze point x", "gaze2d x"],
     "gaze_y": ["gaze point y", "gaze2d y"],
     "recording": ["recording name"],
+    "participant": ["participant name"],
 }
 
 
@@ -66,7 +67,8 @@ def _ts_factor(col_name: str, values: pd.Series, unit: str) -> float:
     return 1.0
 
 
-def load_fixations(path: Path, gaze_cfg: dict, recording_filter: str | None = None) -> pd.DataFrame:
+def load_fixations(path: Path, gaze_cfg: dict, recording_filter: str | None = None,
+                   participant_filter: str | None = None) -> pd.DataFrame:
     """Return DataFrame: fix_id, start_ms, duration_ms, end_ms, x, y (x, y in scene-video pixels)."""
     fmt = gaze_cfg.get("format", "prolab_tsv")
     if fmt == "fixations_csv":
@@ -76,7 +78,7 @@ def load_fixations(path: Path, gaze_cfg: dict, recording_filter: str | None = No
                 raise KeyError(f"fixations_csv needs column '{c}'")
         fix = df[["start_ms", "duration_ms", "x", "y"]].apply(_num)
     elif fmt == "prolab_tsv":
-        fix = _load_prolab(path, gaze_cfg, recording_filter)
+        fix = _load_prolab(path, gaze_cfg, recording_filter, participant_filter)
     else:
         raise ValueError(f"Unknown gaze.format '{fmt}'")
 
@@ -87,33 +89,52 @@ def load_fixations(path: Path, gaze_cfg: dict, recording_filter: str | None = No
     return fix
 
 
-def _load_prolab(path: Path, gaze_cfg: dict, recording_filter: str | None) -> pd.DataFrame:
-    ov = gaze_cfg.get("columns", {}) or {}
-    df = pd.read_csv(path, sep="\t", dtype=str, low_memory=False)
+def _norm_val(s: pd.Series) -> pd.Series:
+    return s.astype(str).str.strip().str.lower().str.replace(r"\s+", " ", regex=True)
 
-    rec_col = find_column(df, "recording", ov, required=False)
+
+def _load_prolab(path: Path, gaze_cfg: dict, recording_filter: str | None, participant_filter: str | None = None) -> pd.DataFrame:
+    ov = gaze_cfg.get("columns", {}) or {}
+    # read the header first, then only the columns we need (exports with many recordings get large)
+    head = pd.read_csv(path, sep="\t", nrows=0, encoding="utf-8-sig")
+    rec_col = find_column(head, "recording", ov, required=False)
+    part_col = find_column(head, "participant", ov, required=False)
+    ts_col = find_column(head, "timestamp", ov)
+    type_col = find_column(head, "type", ov)
+    idx_col = find_column(head, "index", ov)
+    dur_col = find_column(head, "duration", ov, required=False)
+    fx = find_column(head, "fix_x", ov, required=False)
+    fy = find_column(head, "fix_y", ov, required=False)
+    if fx is None or fy is None:
+        fx, fy = find_column(head, "gaze_x", ov), find_column(head, "gaze_y", ov)
+    needed = list(dict.fromkeys(c for c in (rec_col, part_col, ts_col, type_col, idx_col, dur_col, fx, fy) if c))
+    df = pd.read_csv(path, sep="\t", dtype=str, usecols=needed, low_memory=False, encoding="utf-8-sig")
+
+    if participant_filter:
+        if part_col is None:
+            raise ValueError("participant_filter is set but the export has no 'Participant name' column; tick it in Pro Lab's Data Export.")
+        people = df[part_col].dropna().unique()
+        df = df[_norm_val(df[part_col]) == " ".join(str(participant_filter).lower().split())]
+        if df.empty:
+            raise ValueError(f"No rows for participant '{participant_filter}'. Participants in the export: {list(people)}")
+
     if rec_col is not None:
         names = df[rec_col].dropna().unique()
         if recording_filter:
-            df = df[df[rec_col] == recording_filter]
+            df = df[_norm_val(df[rec_col]) == " ".join(str(recording_filter).lower().split())]
             if df.empty:
                 raise ValueError(f"No rows with {rec_col} == '{recording_filter}'. Available: {list(names)}")
         elif len(names) > 1:
+            who = f" for participant '{participant_filter}'" if participant_filter else ""
+            people = list(df[part_col].dropna().unique()) if part_col and not participant_filter else None
+            hint = f" Participants: {people}." if people else ""
             raise ValueError(
-                f"Export contains {len(names)} recordings {list(names)}; set 'recording_filter' for each recording in the config."
+                f"Export contains {len(names)} recordings{who}: {list(names)}. Set 'participant_filter' "
+                f"(participant name) or 'recording_filter' (recording name) for each recording in the config.{hint}"
             )
 
-    ts_col = find_column(df, "timestamp", ov)
     ts_raw = _num(df[ts_col])
     ts = ts_raw * _ts_factor(ts_col, ts_raw, gaze_cfg.get("timestamp_unit", "auto"))
-
-    type_col = find_column(df, "type", ov)
-    idx_col = find_column(df, "index", ov)
-    dur_col = find_column(df, "duration", ov, required=False)
-    fx = find_column(df, "fix_x", ov, required=False)
-    fy = find_column(df, "fix_y", ov, required=False)
-    if fx is None or fy is None:
-        fx, fy = find_column(df, "gaze_x", ov), find_column(df, "gaze_y", ov)
 
     work = pd.DataFrame(
         {

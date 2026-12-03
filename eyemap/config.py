@@ -99,4 +99,5 @@ def load_config(path: str | Path) -> dict:
         rec.setdefault("participant", rec["name"])
         rec.setdefault("time_offset_ms", 0)
         rec.setdefault("recording_filter", None)
+        rec.setdefault("participant_filter", None)
     return cfg

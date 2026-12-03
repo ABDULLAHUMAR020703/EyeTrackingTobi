@@ -80,7 +80,7 @@ def _decide(best, R, names, tcfg, min_inliers_visible=20):
 def process_recording(rec: dict, refs, sift: SiftMatcher, lg, cfg: dict):
     mcfg, rcfg, tcfg = cfg["matching"], cfg["review"], cfg["temporal"]
     names = [r.name for r in refs]
-    fix = load_fixations(rec["gaze"], cfg["gaze"], rec["recording_filter"])
+    fix = load_fixations(rec["gaze"], cfg["gaze"], rec["recording_filter"], rec["participant_filter"])
     fix["start_ms"] += rec["time_offset_ms"]
     fix["end_ms"] += rec["time_offset_ms"]
     F, R = len(fix), len(refs)

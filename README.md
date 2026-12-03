@@ -65,6 +65,10 @@ my_study/
   *Recording timestamp, Eye movement type, Eye movement type index, Fixation point X/Y* (or Gaze point X/Y),
   *Eye movement event duration*, *Recording name*. Columns are detected automatically. Decimal commas are handled.
 - **Video:** the scene-camera video. The raw one (without the gaze overlay) is best. With the overlay, it still works (masking).
+- **One export with all recordings** (Pro Lab exports all ticked recordings into one TSV): point every
+  recording at the same file and add `participant_filter: "Participant name"` (or `recording_filter: "Recording 35"`).
+  Matching ignores capitals and extra spaces. If the filter is missing or wrong, the error lists the names in the file.
+- In Pro Lab's Data Export, tick **Recording gaze data** under Times of Interest (the whole recording).
 - If the video and gaze timestamps don't start together, set `time_offset_ms`.
 
 ## Run

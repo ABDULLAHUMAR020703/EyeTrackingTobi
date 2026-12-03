@@ -8,10 +8,11 @@ recordings:
     participant: P01
     video: data/P01/scenevideo.mp4        # scene video; ideally WITHOUT the red gaze overlay
     gaze: data/P01/P01_export.tsv          # Pro Lab data export (gaze filter: Tobii I-VT (Attention))
-    recording_filter: null                 # value of "Recording name" if one export holds several recordings
+    participant_filter: null               # "Participant name" in the export, e.g. "Tabish Tariq" (one export, many people)
+    recording_filter: null                 # or the "Recording name", e.g. "Recording 35"
     time_offset_ms: 0                      # shift if the video does not start at gaze timestamp 0
-  # - name: P02
-  #   ...
+  # One Pro Lab export holding all recordings: point every entry at the same file
+  # - {name: P02, participant: P02, video: data/P02.mp4, gaze: data/all.tsv, participant_filter: "Sara Khan"}
 
 gaze:
   format: prolab_tsv            # or fixations_csv (columns start_ms, duration_ms, x, y)
