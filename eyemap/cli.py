@@ -15,6 +15,9 @@ def main(argv=None):
     r.add_argument("config")
     r.add_argument("--no-viz", action="store_true")
 
+    mt = sub.add_parser("match", help="show which video is paired with which recording (auto mode), without mapping")
+    mt.add_argument("config")
+
     v = sub.add_parser("viz", help="rebuild visualisations and metrics from mapped_fixations.csv")
     v.add_argument("config")
 
@@ -36,9 +39,18 @@ def main(argv=None):
         from .viz import make_all
 
         cfg = load_config(args.config)
+        _show_matches(cfg)
         run(cfg)
         if not args.no_viz:
             make_all(cfg)
+    elif args.cmd == "match":
+        cfg = load_config(args.config)
+        if cfg["_matches"] is None:
+            print("No 'auto' section in the config; recordings are listed explicitly:")
+            for r in cfg["recordings"]:
+                print(f"  {r['name']}: {r['video']}  <-  {r['gaze']}")
+        else:
+            _show_matches(cfg)
     elif args.cmd == "viz":
         from .viz import make_all
 
@@ -59,6 +71,21 @@ def main(argv=None):
 
         generate(args.out_dir, duration_s=args.seconds)
     return 0
+
+
+def _show_matches(cfg):
+    m = cfg.get("_matches")
+    if m is None:
+        return
+    from pathlib import Path
+
+    from .discover import print_matches
+
+    print_matches(m)
+    out = Path(cfg["output_dir"])
+    out.mkdir(parents=True, exist_ok=True)
+    m.to_csv(out / "recording_matches.csv", index=False)
+    print(f"(saved to {out / 'recording_matches.csv'})\n")
 
 
 if __name__ == "__main__":

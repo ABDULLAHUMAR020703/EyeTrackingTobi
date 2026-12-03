@@ -3,6 +3,16 @@
 references_dir: screens          # your UI screenshots (Figma exports). File name = screen name.
 output_dir: output
 
+# EASIEST: a folder with all scene videos + ONE Pro Lab export holding all recordings.
+# Videos are paired with recordings automatically (file name, else video length).
+# Check the pairing first with:  eyemap match config.yaml
+auto:
+  videos_dir: videos
+  gaze: data/all_recordings.tsv
+  # pairs:                       # only if a video can't be paired automatically:
+  #   "some video.mp4": "Tabish Tariq"      # video file -> participant or recording name
+
+# OR list recordings one by one (can be combined with auto):
 recordings:
   - name: P01
     participant: P01

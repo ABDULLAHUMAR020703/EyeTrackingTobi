@@ -49,6 +49,36 @@ The first run downloads the SuperPoint/LightGlue weights (~50 MB) from GitHub. A
 offline. **No recording data ever leaves the laptop**: only the software and model weights are downloaded.
 If torch will not install (e.g. on some Snapdragon/ARM laptops), set `lightglue: false`. The SIFT pipeline works on its own.
 
+## Easiest setup: one folder of videos + one export
+
+```
+my_study/
+  config.yaml
+  screens/                 Figma screenshots
+  videos/                  all scene videos (any file names)
+  all_recordings.tsv       ONE Pro Lab export with every recording
+```
+
+```yaml
+references_dir: screens
+output_dir: output
+auto:
+  videos_dir: videos
+  gaze: all_recordings.tsv
+```
+
+Check the pairing before mapping:
+
+```bat
+eyemap match config.yaml
+```
+
+Each video is paired with its recording by **file name** (if it contains the participant or recording name) or else
+by **video length** (the length of the video equals the time span of that recording's gaze data). Anything unclear is
+listed as NOT MATCHED and skipped, never guessed. Fix those by renaming the video (e.g. `Tabish Tariq.mp4`) or
+adding `pairs: {"video.mp4": "Tabish Tariq"}` under `auto`. Recordings in the export without a video are listed as
+"no video yet" and skipped. Add the video later and run again.
+
 ## Prepare your data
 
 ```

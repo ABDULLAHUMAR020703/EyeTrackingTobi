@@ -93,22 +93,59 @@ def _norm_val(s: pd.Series) -> pd.Series:
     return s.astype(str).str.strip().str.lower().str.replace(r"\s+", " ", regex=True)
 
 
-def _load_prolab(path: Path, gaze_cfg: dict, recording_filter: str | None, participant_filter: str | None = None) -> pd.DataFrame:
+_CACHE: dict = {}
+
+
+def read_export(path: Path, gaze_cfg: dict):
+    """Read only the needed columns of a Pro Lab export, once per file (cached).
+
+    Returns (df, cols) where cols maps role -> column name (or None)."""
+    path = Path(path)
     ov = gaze_cfg.get("columns", {}) or {}
-    # read the header first, then only the columns we need (exports with many recordings get large)
+    key = (str(path.resolve()), path.stat().st_mtime, tuple(sorted(ov.items())))
+    if key in _CACHE:
+        return _CACHE[key]
     head = pd.read_csv(path, sep="\t", nrows=0, encoding="utf-8-sig")
-    rec_col = find_column(head, "recording", ov, required=False)
-    part_col = find_column(head, "participant", ov, required=False)
-    ts_col = find_column(head, "timestamp", ov)
-    type_col = find_column(head, "type", ov)
-    idx_col = find_column(head, "index", ov)
-    dur_col = find_column(head, "duration", ov, required=False)
-    fx = find_column(head, "fix_x", ov, required=False)
-    fy = find_column(head, "fix_y", ov, required=False)
-    if fx is None or fy is None:
-        fx, fy = find_column(head, "gaze_x", ov), find_column(head, "gaze_y", ov)
-    needed = list(dict.fromkeys(c for c in (rec_col, part_col, ts_col, type_col, idx_col, dur_col, fx, fy) if c))
+    cols = {
+        "recording": find_column(head, "recording", ov, required=False),
+        "participant": find_column(head, "participant", ov, required=False),
+        "timestamp": find_column(head, "timestamp", ov),
+        "type": find_column(head, "type", ov),
+        "index": find_column(head, "index", ov),
+        "duration": find_column(head, "duration", ov, required=False),
+        "fix_x": find_column(head, "fix_x", ov, required=False),
+        "fix_y": find_column(head, "fix_y", ov, required=False),
+    }
+    if cols["fix_x"] is None or cols["fix_y"] is None:
+        cols["fix_x"], cols["fix_y"] = find_column(head, "gaze_x", ov), find_column(head, "gaze_y", ov)
+    needed = list(dict.fromkeys(c for c in cols.values() if c))
+    print(f"Reading {path.name} ...")
     df = pd.read_csv(path, sep="\t", dtype=str, usecols=needed, low_memory=False, encoding="utf-8-sig")
+    _CACHE.clear()  # keep at most one big export in memory
+    _CACHE[key] = (df, cols)
+    return df, cols
+
+
+def list_recordings(path: Path, gaze_cfg: dict) -> pd.DataFrame:
+    """One row per recording in the export: recording, participant, duration_s (span of its timestamps)."""
+    df, cols = read_export(path, gaze_cfg)
+    ts_raw = _num(df[cols["timestamp"]])
+    ts = ts_raw * _ts_factor(cols["timestamp"], ts_raw, gaze_cfg.get("timestamp_unit", "auto"))
+    rec = df[cols["recording"]] if cols["recording"] else pd.Series("recording", index=df.index)
+    part = df[cols["participant"]] if cols["participant"] else pd.Series("", index=df.index)
+    t = pd.DataFrame({"recording": rec, "participant": part, "ts": ts}).dropna(subset=["ts"])
+    out = t.groupby("recording", sort=False).agg(
+        participant=("participant", lambda s: ", ".join(sorted(set(map(str, s.dropna()))))),
+        start=("ts", "min"), end=("ts", "max"),
+    ).reset_index()
+    out["duration_s"] = (out["end"] - out["start"]) / 1000.0
+    return out[["recording", "participant", "duration_s"]]
+
+
+def _load_prolab(path: Path, gaze_cfg: dict, recording_filter: str | None, participant_filter: str | None = None) -> pd.DataFrame:
+    df, cols = read_export(path, gaze_cfg)
+    rec_col, part_col, ts_col = cols["recording"], cols["participant"], cols["timestamp"]
+    type_col, idx_col, dur_col, fx, fy = cols["type"], cols["index"], cols["duration"], cols["fix_x"], cols["fix_y"]
 
     if participant_filter:
         if part_col is None:

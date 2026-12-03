@@ -88,13 +88,28 @@ def load_config(path: str | Path) -> dict:
 
     cfg["references_dir"] = res(cfg["references_dir"])
     cfg["output_dir"] = res(cfg["output_dir"])
+    cfg["recordings"] = cfg.get("recordings") or []
+    cfg["_matches"] = None
+    if cfg.get("auto"):
+        # folder of scene videos + one Pro Lab export with all recordings: pair them automatically
+        from .discover import match_videos, recordings_from_matches
+
+        auto = cfg["auto"]
+        for k in ("videos_dir", "gaze"):
+            if k not in auto:
+                raise ValueError(f"auto: missing '{k}'")
+        vdir, gpath = res(auto["videos_dir"]), res(auto["gaze"])
+        m = match_videos(vdir, gpath, cfg["gaze"], auto.get("pairs") or {})
+        cfg["_matches"] = m
+        explicit = {Path(res(r["video"])).name.lower() for r in cfg["recordings"] if "video" in r}
+        cfg["recordings"] += [r for r in recordings_from_matches(m, vdir, gpath) if Path(r["video"]).name.lower() not in explicit]
     if not cfg["recordings"]:
-        raise ValueError("Config has no 'recordings'.")
+        raise ValueError("Config has no 'recordings' (and 'auto' found no video/recording pairs).")
     for i, rec in enumerate(cfg["recordings"]):
         for key in ("video", "gaze"):
             if key not in rec:
                 raise ValueError(f"recordings[{i}] is missing '{key}'")
-            rec[key] = res(rec[key])
+            rec[key] = Path(rec[key]) if Path(rec[key]).is_absolute() else res(rec[key])
         rec.setdefault("name", Path(rec["video"]).stem)
         rec.setdefault("participant", rec["name"])
         rec.setdefault("time_offset_ms", 0)
