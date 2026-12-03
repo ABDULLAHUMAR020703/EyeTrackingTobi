@@ -1,0 +1,277 @@
+"""End-to-end mapping of fixations onto reference screenshots.
+
+Per recording:
+  1. SIFT matching on the middle frame of every fixation (+ extra frames for weak ones)
+  2. choose one screen per fixation (Viterbi temporal smoothing)
+  3. re-check fixations around screen changes (did the screen change during the fixation?)
+  4. re-match hard fixations with SuperPoint + LightGlue (if installed), choose again
+  5. confidence score per fixation; anything uncertain goes to the review queue
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from tqdm import tqdm
+
+from .gaze_io import load_fixations
+from .matcher import Candidate, SiftMatcher, make_lightglue
+from .references import load_references
+from .review import write_review
+from .temporal import viterbi
+from .verify import twin_check
+from .video import FrameSource
+
+
+def run(cfg: dict) -> pd.DataFrame:
+    out_dir = Path(cfg["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    print(f"Loading screenshots from {cfg['references_dir']} ...")
+    refs = load_references(cfg["references_dir"], cfg["matching"])
+    print(f"  {len(refs)} screens: {', '.join(r.name for r in refs)}")
+    sift = SiftMatcher(refs, cfg["matching"])
+    lg_opt = cfg["matching"]["lightglue"]
+    lg = None
+    if lg_opt is True or str(lg_opt).lower() == "true":
+        from .matcher import LightGlueMatcher
+
+        lg = LightGlueMatcher(refs, cfg["matching"])  # fail loudly if explicitly requested
+    elif str(lg_opt).lower() == "auto":
+        lg = make_lightglue(refs, cfg["matching"])
+
+    rows, cands = [], []
+    for rec in cfg["recordings"]:
+        r, c = process_recording(rec, refs, sift, lg, cfg)
+        rows.append(r)
+        cands.append(c)
+    mapped = pd.concat(rows, ignore_index=True)
+    candidates = pd.concat(cands, ignore_index=True)
+    mapped.to_csv(out_dir / "mapped_fixations.csv", index=False)
+    candidates.to_csv(out_dir / "candidates.csv", index=False)
+    write_review(mapped, cfg, refs)
+
+    print("\nResult:")
+    print(mapped.groupby(["recording", "status"]).size().unstack(fill_value=0).to_string())
+    print(f"Fixations flagged for review: {int(mapped['needs_review'].sum())} of {len(mapped)} (see review.csv)")
+    print(f"Done in {time.time() - t0:.0f} s. Output: {out_dir}")
+    return mapped
+
+
+def _decide(best, R, names, tcfg, min_inliers_visible=20):
+    F = len(best)
+    scores = np.zeros((F, R))
+    max_inl = np.zeros(F)
+    for i in range(F):
+        for ri, cd in best[i].items():
+            scores[i, ri] = cd.score
+            max_inl[i] = max(max_inl[i], cd.inliers)
+    # Many geometrically consistent matches prove that *a* screen is visible, even when it is unclear
+    # which of several near-identical screens it is. Then "no screen" must not win.
+    visible = max_inl >= min_inliers_visible
+    none_emit = np.where(visible, 0.0, tcfg["none_score"])
+    raw = np.where(visible | (scores.max(axis=1) >= tcfg["none_score"]), scores.argmax(axis=1), R) if F and R else np.full(F, R)
+    states = viterbi(scores, names, tcfg, none_emit) if tcfg["enabled"] and F else raw
+    return scores, raw, states
+
+
+def process_recording(rec: dict, refs, sift: SiftMatcher, lg, cfg: dict):
+    mcfg, rcfg, tcfg = cfg["matching"], cfg["review"], cfg["temporal"]
+    names = [r.name for r in refs]
+    fix = load_fixations(rec["gaze"], cfg["gaze"], rec["recording_filter"])
+    fix["start_ms"] += rec["time_offset_ms"]
+    fix["end_ms"] += rec["time_offset_ms"]
+    F, R = len(fix), len(refs)
+    print(f"\nRecording '{rec['name']}': {F} fixations")
+    src = FrameSource(rec["video"])
+    gaze = fix[["x", "y"]].to_numpy(float)
+    best: list[dict] = [dict() for _ in range(F)]
+
+    def frames(fix_ids, frac, label):
+        sub = fix.iloc[fix_ids]
+        times = (sub["start_ms"] + frac * sub["duration_ms"]).tolist()
+        for k, frame in tqdm(src.frames_at(times), total=len(times), desc=f"  {label}", unit="fix"):
+            yield fix_ids[k], frame
+
+    def sift_pass(fix_ids, frac, label):
+        prev: list[int] = []
+        for fi, frame in frames(fix_ids, frac, label):
+            found = sift.match(frame, tuple(gaze[fi]), prev)
+            for ri, cd in found.items():
+                if ri not in best[fi] or cd.score > best[fi][ri].score:
+                    best[fi][ri] = cd
+            if found:
+                prev = [max(found, key=lambda i: found[i].score)]
+
+    def weak(i):
+        return not best[i] or max(c.inliers for c in best[i].values()) < rcfg["min_inliers"]
+
+    # 1) SIFT on all fixations
+    sift_pass(list(range(F)), 0.5, "matching")
+    for frac in mcfg["extra_samples"]:
+        ids = [i for i in range(F) if weak(i)]
+        if ids:
+            sift_pass(ids, frac, f"retry weak @{frac:.0%}")
+
+    # 2) choose screens
+    scores, raw, states = _decide(best, R, names, tcfg, rcfg["min_inliers"])
+
+    # 2b) twin check: near-identical screens are told apart by comparing pixels where they differ
+    twin: dict[int, tuple[int, float]] = {}
+    if rcfg.get("twin_check", True):
+        todo = {}
+        for i in range(F):
+            s = int(states[i])
+            if s < R and s in best[i] and best[i][s].H is not None:
+                rivals = {r for r, cd in best[i].items() if r != s and cd.H is not None
+                          and refs[r].image.shape == refs[s].image.shape and best[i][s].unique - cd.unique < 6}
+                rivals |= refs[s].lookalikes  # always compare against known look-alikes, matched or not
+                if rivals:
+                    todo[i] = (s, sorted(rivals))
+        if todo:
+            ids = list(todo)
+            for fi, frame in frames(ids, 0.5, "twin-screen check"):
+                s, rivals = todo[fi]
+                cands = dict(best[fi])
+                for r in rivals:
+                    if r not in cands:  # same layout -> the chosen screen's alignment applies to its twin
+                        c0 = best[fi][s]
+                        cands[r] = Candidate(0.0, 0, 0, c0.ref_x, c0.ref_y, c0.inside, c0.method + "+twin", c0.H)
+                win, margin = twin_check(frame, s, rivals, cands, refs, tuple(gaze[fi]), mcfg["mask_gaze_radius"])
+                if win is not None:
+                    twin[fi] = (win, margin)
+                    if win not in best[fi]:
+                        best[fi][win] = cands[win]
+                    best[fi][win].score += rcfg.get("twin_bonus", 20.0)
+            scores, raw, states = _decide(best, R, names, tcfg, rcfg["min_inliers"])
+
+    # 3) screen changes during a fixation
+    changed = {}
+    if rcfg["check_transitions"] and F > 1:
+        boundary = [i for i in range(F) if (i > 0 and states[i] != states[i - 1]) or (i < F - 1 and states[i] != states[i + 1])]
+        for frac in (0.1, 0.9):
+            if not boundary:
+                break
+            for fi, frame in frames(boundary, frac, f"screen-change check @{frac:.0%}"):
+                s = int(states[fi])
+                found = sift.match(frame, tuple(gaze[fi]), [s] if s < R else [])
+                if not found:
+                    continue
+                top = max(found, key=lambda r: found[r].score)
+                own = found[s].score if s in found else 0.0
+                if top != s and found[top].score >= tcfg["none_score"] and found[top].score > 1.3 * own:
+                    changed[fi] = names[top]
+
+    # 4) deep-learning re-check of hard fixations
+    conf, _ = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
+    if lg is not None:
+        hard = [i for i in range(F) if conf[i] < rcfg["min_confidence"] or weak(i)]
+        if hard:
+            lg_best: dict[int, dict] = {}
+            for frac in (0.5, 0.25, 0.75):
+                for fi, frame in frames(hard, frac, f"LightGlue re-check @{frac:.0%}"):
+                    cand = set(np.argsort(-scores[fi])[:5].tolist())
+                    for j in (fi - 1, fi, fi + 1):
+                        if 0 <= j < F and states[j] < R:
+                            cand.add(int(states[j]))
+                    found = lg.match(frame, tuple(gaze[fi]), sorted(cand))
+                    d = lg_best.setdefault(fi, {})
+                    for ri, cd in found.items():
+                        if ri not in d or cd.score > d[ri].score:
+                            d[ri] = cd
+            for fi, d in lg_best.items():
+                if d:  # keep one scale (LightGlue) within a fixation
+                    best[fi] = d
+            scores, raw, states = _decide(best, R, names, tcfg, rcfg["min_inliers"])
+            conf, _ = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
+    src.close()
+    _, parts = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
+
+    # 5) rows
+    out_rows, cand_rows = [], []
+    for i in range(F):
+        f = fix.iloc[i]
+        s = int(states[i])
+        for ri, cd in best[i].items():
+            cand_rows.append(dict(recording=rec["name"], fix_id=int(f["fix_id"]), screen=names[ri], score=round(cd.score, 2),
+                                  inliers=cd.inliers, unique=cd.unique, ref_x=cd.ref_x, ref_y=cd.ref_y, inside=cd.inside, method=cd.method))
+        reasons = []
+        screen, rx, ry, score, inl, method = "", np.nan, np.nan, 0.0, 0, ""
+        if s == R:
+            status = "no_screen"
+        else:
+            screen = names[s]
+            cd = best[i].get(s)
+            if cd is None:
+                status = "no_geometry"
+                reasons.append("screen inferred from neighbouring fixations, no match in this frame")
+            else:
+                rx, ry, score, inl, method = cd.ref_x, cd.ref_y, cd.score, cd.inliers, cd.method
+                status = "mapped" if cd.inside else "offscreen"
+        p = parts[i]
+        if s < R and p["few"]:
+            reasons.append(f"few matches ({inl})")
+        if s < R and p["close"] and p["ru"] >= 0:
+            reasons.append(f"close call vs '{names[p['ru']]}'")
+        if raw[i] != s:
+            was = names[raw[i]] if raw[i] < R else "no screen"
+            reasons.append(f"changed by temporal smoothing (frame alone said '{was}')")
+        if i in changed:
+            reasons.append(f"screen changed during fixation (also saw '{changed[i]}')")
+        if conf[i] < rcfg["min_confidence"] and not reasons:
+            reasons.append("low confidence")
+        ru = p["ru"]
+        out_rows.append(dict(
+            recording=rec["name"], participant=rec["participant"], fix_id=int(f["fix_id"]),
+            start_ms=float(f["start_ms"]), duration_ms=float(f["duration_ms"]),
+            gaze_x=float(f["x"]), gaze_y=float(f["y"]),
+            screen=screen, ref_x=rx, ref_y=ry, status=status, confidence=round(float(conf[i]), 3),
+            score=round(score, 2), inliers=inl, method=method,
+            runner_up=names[ru] if ru >= 0 else "", runner_up_score=round(float(scores[i, ru]) if ru >= 0 else 0.0, 2),
+            needs_review=bool(reasons), review_reason="; ".join(reasons),
+        ))
+    return pd.DataFrame(out_rows), pd.DataFrame(cand_rows)
+
+
+def _confidence(best, scores, raw, states, R, rcfg, twin, refs):
+    """0..1 confidence = identity certainty x geometry certainty.
+
+    identity: how many more *screen-specific* features the chosen screen matched than the
+    best alternative (shared headers/nav bars don't count). geometry: total inliers.
+    """
+    F = len(best)
+    conf = np.zeros(F)
+    parts = []
+    for i in range(F):
+        s = int(states[i])
+        other = scores[i].copy()
+        if s < R:
+            other[s] = 0
+        ru = int(other.argmax()) if R and other.max() > 0 else -1
+        p = dict(ru=ru, few=False, close=False)
+        if s == R:
+            top = scores[i].max() if R else 0.0
+            conf[i] = float(np.clip(1 - top / max(rcfg.get("none_score_ref", 24.0), 1e-6), 0, 1))
+        else:
+            cd = best[i].get(s)
+            if cd is None:
+                conf[i] = 0.0
+            else:
+                ru_unique = best[i][ru].unique if ru in best[i] else 0
+                lead = cd.unique - ru_unique
+                if ru < 0 and not (refs and refs[s].lookalikes):
+                    id_conf = 1.0  # nothing else matched and the screen has no look-alikes
+                else:  # a screen must show its own distinctive features to be trusted
+                    id_conf = 1 - np.exp(-max(lead, 0) / 4.0)
+                if twin and i in twin and twin[i][0] == s:  # pixel check confirmed this screen over its look-alikes
+                    id_conf = max(id_conf, 1 - np.exp(-twin[i][1] / 0.08))
+                geo_conf = 1 - np.exp(-cd.inliers / 15.0)
+                conf[i] = id_conf * geo_conf
+                p["few"] = cd.inliers < rcfg["min_inliers"]
+                p["close"] = id_conf < 0.6
+            if raw[i] != s:
+                conf[i] *= 0.5
+        parts.append(p)
+    return conf, parts

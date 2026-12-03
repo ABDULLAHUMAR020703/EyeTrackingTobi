@@ -1,0 +1,16 @@
+# Never commit participant data
+data/
+output/
+*.mp4
+*.tsv
+*.avi
+*.mov
+__pycache__/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+screens/
+config.yaml
+demo/
+review/

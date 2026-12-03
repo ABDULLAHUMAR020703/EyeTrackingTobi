@@ -1,0 +1,65 @@
+"""Command line: eyemap run | viz | apply-review | validate | synth"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+from .config import load_config
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="eyemap", description="Map wearable eye-tracking fixations onto UI screenshots, locally.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="map all recordings, then build heatmaps/scanpaths/metrics")
+    r.add_argument("config")
+    r.add_argument("--no-viz", action="store_true")
+
+    v = sub.add_parser("viz", help="rebuild visualisations and metrics from mapped_fixations.csv")
+    v.add_argument("config")
+
+    a = sub.add_parser("apply-review", help="apply corrections from review.csv, then rebuild visualisations")
+    a.add_argument("config")
+
+    val = sub.add_parser("validate", help="compare automatic mapping with a manual mapping CSV")
+    val.add_argument("mapped_csv")
+    val.add_argument("manual_csv")
+    val.add_argument("--recording")
+
+    s = sub.add_parser("synth", help="generate synthetic test data")
+    s.add_argument("out_dir")
+    s.add_argument("--seconds", type=float, default=60)
+
+    args = p.parse_args(argv)
+    if args.cmd == "run":
+        from .pipeline import run
+        from .viz import make_all
+
+        cfg = load_config(args.config)
+        run(cfg)
+        if not args.no_viz:
+            make_all(cfg)
+    elif args.cmd == "viz":
+        from .viz import make_all
+
+        make_all(load_config(args.config))
+    elif args.cmd == "apply-review":
+        from .review import apply_review
+        from .viz import make_all
+
+        cfg = load_config(args.config)
+        apply_review(cfg)
+        make_all(cfg)
+    elif args.cmd == "validate":
+        from .validate import compare
+
+        compare(args.mapped_csv, args.manual_csv, args.recording)
+    elif args.cmd == "synth":
+        from .synth import generate
+
+        generate(args.out_dir, duration_s=args.seconds)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

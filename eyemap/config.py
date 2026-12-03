@@ -1,0 +1,102 @@
+"""Configuration loading with sensible defaults."""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import yaml
+
+DEFAULTS: dict = {
+    "references_dir": "screens",
+    "output_dir": "output",
+    "recordings": [],
+    "gaze": {
+        # prolab_tsv: Tobii Pro Lab data export (tab separated, one row per gaze sample)
+        # fixations_csv: one row per fixation with columns start_ms, duration_ms, x, y
+        "format": "prolab_tsv",
+        "timestamp_unit": "auto",  # auto | ms | us
+        "columns": {},  # optional overrides, e.g. {"timestamp": "Recording timestamp [ms]"}
+    },
+    "matching": {
+        "ref_max_side": 1000,  # downscale screenshots to this size for feature extraction
+        "ref_features": 4000,
+        "frame_features": 5000,
+        "roi_size": 900,  # crop this many px around the gaze point (0 = whole frame)
+        "extra_samples": [0.2, 0.8],  # extra frames (fraction of fixation) tried when the middle frame is weak
+        "top_k": 5,  # screens fully checked per frame after the quick vote
+        "ratio": 0.75,  # Lowe ratio test
+        "min_inliers": 12,
+        "ransac_reproj_px": 6.0,
+        "min_screen_area_px": 2500,
+        "shared_weight": 0.25,  # weight of features that also appear on other screens
+        "clahe": True,
+        "inside_margin_frac": 0.02,
+        # radius (px) around the gaze point ignored when matching - hides a red gaze marker burned
+        # into an exported video. Use the raw scene video (no overlay) when you can.
+        "mask_gaze_radius": 40,
+        # deep-learning re-check of hard fixations: false (default), true, or "auto" (use if installed)
+        "lightglue": False,
+        "lightglue_resize": 1024,
+        "lightglue_max_keypoints": 1024,
+        "lightglue_threads": 0,  # 0 = half the CPU cores
+    },
+    "temporal": {
+        "enabled": True,
+        "switch_penalty": 8.0,
+        "none_score": 12.0,
+        "transitions": {},  # optional {screen: [screens it can go to]}
+    },
+    "review": {
+        "min_inliers": 20,
+        "min_confidence": 0.6,  # below this a fixation goes to the review queue
+        "check_transitions": True,  # flag fixations during which the screen changed
+        "twin_check": True,  # pixel comparison between near-identical screens
+        "max_images": 400,
+    },
+    "viz": {
+        "heatmap_sigma_frac": 0.035,
+        "beeswarm_video": True,  # animated bee swarm per screen (mp4)
+        # False = fixations flagged for review are left out of visuals/metrics until you review them
+        "include_unreviewed": False,
+    },
+    "aois": {},  # {screen: [{name, x, y, w, h}]}  in screenshot pixels
+    "tois": [],  # [{name, start_ms, end_ms, recordings: [optional list]}]
+    "visits": {"max_gap_ms": 2000},  # a screen visit continues across look-aways shorter than this
+}
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict) and k not in ("columns", "transitions", "aois"):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_config(path: str | Path) -> dict:
+    path = Path(path).resolve()
+    with open(path, "r", encoding="utf-8") as f:
+        user = yaml.safe_load(f) or {}
+    cfg = _merge(DEFAULTS, user)
+    base = path.parent
+
+    def res(p):
+        p = Path(p)
+        return p if p.is_absolute() else (base / p)
+
+    cfg["references_dir"] = res(cfg["references_dir"])
+    cfg["output_dir"] = res(cfg["output_dir"])
+    if not cfg["recordings"]:
+        raise ValueError("Config has no 'recordings'.")
+    for i, rec in enumerate(cfg["recordings"]):
+        for key in ("video", "gaze"):
+            if key not in rec:
+                raise ValueError(f"recordings[{i}] is missing '{key}'")
+            rec[key] = res(rec[key])
+        rec.setdefault("name", Path(rec["video"]).stem)
+        rec.setdefault("participant", rec["name"])
+        rec.setdefault("time_offset_ms", 0)
+        rec.setdefault("recording_filter", None)
+    return cfg

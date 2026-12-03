@@ -1,0 +1,44 @@
+# eyemap config - copy to config.yaml and edit. Paths are relative to this file.
+
+references_dir: screens          # your UI screenshots (Figma exports). File name = screen name.
+output_dir: output
+
+recordings:
+  - name: P01
+    participant: P01
+    video: data/P01/scenevideo.mp4        # scene video; ideally WITHOUT the red gaze overlay
+    gaze: data/P01/P01_export.tsv          # Pro Lab data export (gaze filter: Tobii I-VT (Attention))
+    recording_filter: null                 # value of "Recording name" if one export holds several recordings
+    time_offset_ms: 0                      # shift if the video does not start at gaze timestamp 0
+  # - name: P02
+  #   ...
+
+gaze:
+  format: prolab_tsv            # or fixations_csv (columns start_ms, duration_ms, x, y)
+  timestamp_unit: auto          # auto | ms | us
+  columns: {}                   # override detected column names if needed, e.g.
+                                # columns: {timestamp: "Recording timestamp [ms]", fix_x: "Fixation point X"}
+
+matching:
+  roi_size: 900                 # px around the gaze point searched for the phone (0 = whole frame)
+  mask_gaze_radius: 40          # ignore the red gaze marker if it is burned into the video
+  lightglue: false              # experimental deep-learning re-check of hard fixations (slow on CPU)
+
+temporal:
+  switch_penalty: 8             # higher = fewer screen switches between fixations
+  # transitions:                # optional: which screen can follow which (helps with similar screens)
+  #   01_home: [02_rewards, 04_wallet]
+  #   02_rewards: [01_home, 03_reward_details]
+
+review:
+  min_confidence: 0.6           # raise for stricter review (fewer silent mistakes, more manual checks)
+
+# Areas of interest, in screenshot pixels (x, y = top-left corner)
+aois:
+  # 01_home:
+  #   - {name: banner,     x: 0,  y: 140, w: 390, h: 120}
+  #   - {name: cta_button, x: 20, y: 700, w: 350, h: 60}
+
+# Custom times of interest (screen visits are detected automatically as well)
+tois:
+  # - {name: task_1_checkout, start_ms: 30000, end_ms: 95000, recordings: [P01]}
