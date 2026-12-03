@@ -14,6 +14,7 @@ header{background:#1d2330;color:#fff;padding:18px 28px}
 header h1{margin:0;font-size:22px} header p{margin:4px 0 0;color:#b8c0cf;font-size:13px}
 nav{padding:10px 28px;background:#fff;border-bottom:1px solid #e3e6eb;position:sticky;top:0;font-size:13px}
 nav a{margin-right:14px;color:#2b5fd9;text-decoration:none}
+.wide img{width:100%;border:1px solid #e3e6eb;border-radius:4px}
 main{padding:20px 28px;max-width:1500px}
 section{background:#fff;border:1px solid #e3e6eb;border-radius:8px;padding:16px 20px;margin-bottom:22px}
 h2{margin:0 0 12px;font-size:18px} h3{font-size:14px;margin:16px 0 8px;color:#4a5568}
@@ -58,7 +59,7 @@ def write_report(cfg: dict) -> Path:
     screens = sorted(p.name for p in viz.iterdir() if p.is_dir()) if viz.exists() else []
     parts = [f"<!doctype html><html><head><meta charset='utf-8'><title>Eye-tracking report</title><style>{CSS}</style></head><body>"]
     parts.append("<header><h1>Eye-tracking mapping report</h1><p>Generated locally by eyemap. Fixations mapped automatically onto UI screenshots.</p></header>")
-    parts.append("<nav><a href='#summary'>Summary</a>" + "".join(f"<a href='#{html.escape(s)}'>{html.escape(s)}</a>" for s in screens) + "<a href='#tables'>Tables</a></nav><main>")
+    parts.append("<nav><a href='#summary'>Summary</a><a href='#combined'>All recordings combined</a>" + "".join(f"<a href='#{html.escape(s)}'>{html.escape(s)}</a>" for s in screens) + "<a href='#tables'>Tables</a></nav><main>")
 
     parts.append("<section id='summary'><h2>Summary</h2>")
     parts.append(_table(summary))
@@ -67,6 +68,23 @@ def write_report(cfg: dict) -> Path:
                      f"{open_review} fixations still need review: open <code>review.csv</code>, fill <code>correct_screen</code>, "
                      f"then run <code>eyemap apply-review config.yaml</code>. Visuals use reviewed + confident fixations only.</p>")
     parts.append("</section>")
+
+    cons = out / "consolidated"
+    combined = _read(out / "metrics_all_recordings.csv")
+    if cons.exists() or combined is not None:
+        parts.append("<section id='combined'><h2>All recordings combined</h2>"
+                     "<p style='font-size:13px;color:#5a6474'>Every participant and every visit to a screen, pooled into one map per screen. "
+                     "Single images per screen are in <code>consolidated/&lt;type&gt;/</code>.</p>")
+        parts.append(_table(combined))
+        for name, cap in [("heatmap_duration", "Heatmaps by fixation duration"),
+                          ("heatmap_relative_duration", "Heatmaps, each participant weighted equally"),
+                          ("heatmap_count", "Heatmaps by fixation count"),
+                          ("opacity_map", "Opacity maps (what was seen)")]:
+            p = cons / f"ALL_SCREENS_{name}.png"
+            if p.exists():
+                r = html.escape(p.relative_to(out).as_posix())
+                parts.append(f"<h3>{cap}</h3><div class='wide'><a href='{r}'><img src='{r}' loading='lazy'></a></div>")
+        parts.append("</section>")
 
     for s in screens:
         d = viz / s

@@ -124,6 +124,9 @@ Outputs in `output/`:
 | `metrics_toi.csv` | metrics inside your custom TOIs |
 | `summary.csv` | per recording: % mapped, off-screen, no screen, flagged, used in visuals |
 | `report.html` | **open this**: every visual and table on one page (works offline) |
+| `consolidated/ALL_SCREENS_heatmap_duration.png` | **all recordings combined**: every screen's pooled heatmap on one sheet (also `_relative_duration`, `_count`, `opacity_map`) |
+| `consolidated/<type>/<screen>.png` | the combined map for one screen, labelled with participants / visits / fixations |
+| `metrics_all_recordings.csv` | per screen, all recordings pooled: participants, visits, fixations, dwell, share of time |
 | `viz/<screen>/heatmap_duration.png` | heatmap weighted by fixation duration (all participants) |
 | `viz/<screen>/heatmap_relative_duration.png` | each participant weighted equally |
 | `viz/<screen>/heatmap_count.png` | heatmap by number of fixations |

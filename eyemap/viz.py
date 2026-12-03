@@ -186,6 +186,85 @@ def beeswarm(img, df, path):
     plt.close(fig)
 
 
+def _banner(img, lines):
+    """Add a white caption band above an image (screen name + how much data is in it)."""
+    w = img.shape[1]
+    # largest font where every line fits the image width (title a bit bigger), capped for big images
+    widest = max(cv2.getTextSize(t, cv2.FONT_HERSHEY_SIMPLEX, 1.0 * (1.15 if k == 0 else 1), 2)[0][0] for k, t in enumerate(lines))
+    fs = min(0.92 * w / max(1, widest), w / 400.0)
+    s = fs / 0.5
+    th = max(1, int(round(s * 0.8)))
+    lh = cv2.getTextSize("Ag", cv2.FONT_HERSHEY_SIMPLEX, fs, th)[0][1] + int(8 * s)
+    band = np.full((lh * len(lines) + int(8 * s), w, 3), 255, np.uint8)
+    for k, t in enumerate(lines):
+        cv2.putText(band, t, (int(0.03 * w), lh * (k + 1)), cv2.FONT_HERSHEY_SIMPLEX, fs * (1.15 if k == 0 else 1),
+                    (20, 20, 20), th + (1 if k == 0 else 0), cv2.LINE_AA)
+    return np.vstack([band, img])
+
+
+def contact_sheet(tiles, height=700, cols=5):
+    """All screens side by side in one image. tiles: list of (image, caption lines)."""
+    if not tiles:
+        return None
+    ims = []
+    for img, lines in tiles:
+        im = cv2.resize(img, (int(img.shape[1] * height / img.shape[0]), height))
+        ims.append(_banner(im, lines))
+    cw = max(i.shape[1] for i in ims)
+    ch = max(i.shape[0] for i in ims)
+    cols = min(cols, len(ims))
+    rows = (len(ims) + cols - 1) // cols
+    gap = 16
+    sheet = np.full((rows * (ch + gap) + gap, cols * (cw + gap) + gap, 3), 235, np.uint8)
+    for n, im in enumerate(ims):
+        r, c = divmod(n, cols)
+        y, x = gap + r * (ch + gap), gap + c * (cw + gap)
+        sheet[y:y + im.shape[0], x:x + im.shape[1]] = im
+    return sheet
+
+
+def _consolidated(ok, visits, shots, cfg, out_dir):
+    """Everything combined: all recordings, all participants, all visits per screen."""
+    sigma = cfg["viz"]["heatmap_sigma_frac"]
+    cdir = out_dir / "consolidated"
+    rows, sheets = [], {"heatmap_duration": [], "heatmap_relative_duration": [], "heatmap_count": [], "opacity_map": []}
+    n_people = ok["participant"].nunique()
+    for screen in sorted(shots):
+        img = imread(shots[screen])
+        g = ok[ok["screen"] == screen]
+        sv = visits[visits["screen"] == screen]
+        n_p, n_v, n_f = g["participant"].nunique(), len(sv), len(g)
+        dwell = float(g["duration_ms"].sum())
+        info = [screen, f"{n_p} of {n_people} participants | {n_v} visits | {n_f} fixations | {dwell/1000:.1f} s"]
+        xy = g[["ref_x", "ref_y"]].to_numpy()
+        if n_f:
+            ims = {"heatmap_duration": heatmap(img, xy, g["duration_ms"].to_numpy(), sigma),
+                   "heatmap_relative_duration": heatmap(img, xy, relative_weights(g), sigma),
+                   "heatmap_count": heatmap(img, xy, np.ones(n_f), sigma),
+                   "opacity_map": opacity_map(img, xy, g["duration_ms"].to_numpy(), sigma)}
+        else:
+            ims = {k: img for k in sheets}
+            info[1] = "no confident fixations on this screen"
+        for k, im in ims.items():
+            sheets[k].append((im, info))
+            if n_f:
+                imwrite(cdir / k / f"{_safe(screen)}.png", _banner(im, info))
+        per_p = g.groupby("participant")["duration_ms"].sum()
+        rows.append(dict(
+            screen=screen, participants=n_p, visits=n_v, fixations=n_f,
+            total_fixation_s=round(dwell / 1000, 2),
+            mean_fixation_ms=round(float(g["duration_ms"].mean()), 1) if n_f else np.nan,
+            mean_dwell_per_participant_s=round(float(per_p.mean()) / 1000, 2) if n_f else np.nan,
+            mean_visit_s=round(float(sv["duration_ms"].mean()) / 1000, 2) if n_v else np.nan,
+            share_of_all_fixation_time_pct=round(100 * dwell / max(1.0, float(ok["duration_ms"].sum())), 1),
+        ))
+    for k, tiles in sheets.items():
+        sh = contact_sheet(tiles)
+        if sh is not None:
+            imwrite(cdir / f"ALL_SCREENS_{k}.png", sh)
+    pd.DataFrame(rows).to_csv(out_dir / "metrics_all_recordings.csv", index=False)
+
+
 def make_all(cfg: dict) -> None:
     out_dir = Path(cfg["output_dir"])
     df = pd.read_csv(out_dir / "mapped_fixations.csv", keep_default_na=False, na_values=[""])
@@ -231,6 +310,7 @@ def make_all(cfg: dict) -> None:
                 stats[a["name"]] = dict(pct=100 * seen / n_vis, dwell=float(hit["duration_ms"].sum()),
                                         ttff=float(np.median(ttffs)) if ttffs else np.nan)
             imwrite(d / "aoi_overview.png", aoi_overlay(img, aois[screen], stats))
+    _consolidated(ok, visits, shots, cfg, out_dir)
     write_metrics(df, cfg)
     from .report import write_report
 
