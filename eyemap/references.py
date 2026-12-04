@@ -66,14 +66,24 @@ def load_references(folder: Path, mcfg: dict) -> list[Reference]:
     for p in files:
         img = imread(p)
         h, w = img.shape[:2]
-        scale = min(1.0, mcfg["ref_max_side"] / max(h, w))
-        small = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else img
-        kps, desc = sift.detectAndCompute(preprocess(small, mcfg["clahe"]), None)
-        if desc is None or len(kps) < 20:
-            print(f"WARNING: screenshot '{p.name}' has very few features ({0 if desc is None else len(kps)}); it will be hard to match.")
-            desc = np.zeros((0, 128), np.float32) if desc is None else desc
-        pts = np.array([k.pt for k in kps], np.float32).reshape(-1, 2) / scale
-        refs.append(Reference(p.stem, img, pts, desc.astype(np.float32), np.ones(len(pts), np.float32), set()))
+        # Size by WIDTH: a long scrolling Figma frame must not be shrunk to a sliver.
+        base = min(1.0, mcfg["ref_width"] / w, mcfg.get("ref_max_height", 6000) / h)
+        all_pts, all_desc = [], []
+        # Several scales: in the scene video the phone is small, so fine detail of a 3x Figma export
+        # never shows up there. Features from a smaller copy match what the camera actually sees.
+        for f in mcfg.get("ref_scales", [1.0]):
+            scale = base * float(f)
+            small = cv2.resize(img, (max(8, int(w * scale)), max(8, int(h * scale))), interpolation=cv2.INTER_AREA) if scale < 1 else img
+            kps, desc = sift.detectAndCompute(preprocess(small, mcfg["clahe"]), None)
+            if desc is None or not len(kps):
+                continue
+            all_pts.append(np.array([k.pt for k in kps], np.float32).reshape(-1, 2) / min(scale, 1.0))
+            all_desc.append(desc.astype(np.float32))
+        pts = np.vstack(all_pts) if all_pts else np.zeros((0, 2), np.float32)
+        desc = np.vstack(all_desc) if all_desc else np.zeros((0, 128), np.float32)
+        if len(desc) < 20:
+            print(f"WARNING: screenshot '{p.name}' has very few features ({len(desc)}); it will be hard to match.")
+        refs.append(Reference(p.stem, img, pts, desc, np.ones(len(pts), np.float32), set()))
     _compute_uniqueness(refs, mcfg["shared_weight"])
     return refs
 
@@ -88,11 +98,12 @@ def _compute_uniqueness(refs: list[Reference], shared_weight: float, ratio: floa
         for j, rj in enumerate(refs):
             if i == j or len(rj.desc) < 2:
                 continue
-            m = cv2.BFMatcher(cv2.NORM_L2).knnMatch(ri.desc, rj.desc, k=2)
+            from .matcher import ratio_matches
+
+            m = cv2.BFMatcher(cv2.NORM_L2).knnMatch(ri.desc, rj.desc, k=4)
             pair = np.zeros(len(ri.desc), bool)
-            for a in m:
-                if len(a) == 2 and a[0].distance < ratio * a[1].distance:
-                    pair[a[0].queryIdx] = True
+            for a in ratio_matches(m, rj.pts, ratio, 0.012 * rj.w):
+                pair[a.queryIdx] = True
             shared |= pair
             if pair.mean() >= lookalike_frac and ri.image.shape == rj.image.shape:
                 ri.lookalikes.add(j)

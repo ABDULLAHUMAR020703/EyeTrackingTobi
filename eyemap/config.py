@@ -18,7 +18,9 @@ DEFAULTS: dict = {
         "columns": {},  # optional overrides, e.g. {"timestamp": "Recording timestamp [ms]"}
     },
     "matching": {
-        "ref_max_side": 1000,  # downscale screenshots to this size for feature extraction
+        "ref_width": 750,  # screenshots are resized to this width for feature extraction (any height)
+        "ref_scales": [1.0, 0.5],  # extra smaller copy: matches the phone when it looks small in the video
+        "frame_upscale": 1.0,  # enlarge the area around the gaze before matching (helps a small/far phone; slower)
         "ref_features": 4000,
         "frame_features": 5000,
         "roi_size": 900,  # crop this many px around the gaze point (0 = whole frame)
@@ -46,6 +48,16 @@ DEFAULTS: dict = {
         "none_score": 12.0,
         "transitions": {},  # optional {screen: [screens it can go to]}
     },
+    "tracking": {
+        # rescue fixations that feature matching missed (motion blur, glare) by aligning the screenshot
+        # directly to the frame, starting from the nearest confidently mapped fixation
+        "enabled": True,
+        "max_gap_ms": 3000,  # how far away (in time) the neighbouring mapped fixation may be
+        "samples": [0.5, 0.25, 0.75],  # frames tried within the fixation
+        "min_correlation": 0.6,  # pixel correlation the aligned screenshot must reach
+        "margin_scale": 0.05,  # how much better than other screens it must correlate
+        "work_height": 360,
+    },
     "review": {
         "min_inliers": 20,
         "min_confidence": 0.6,  # below this a fixation goes to the review queue
@@ -58,6 +70,7 @@ DEFAULTS: dict = {
         "beeswarm_video": True,  # animated bee swarm per screen (mp4)
         # False = fixations flagged for review are left out of visuals/metrics until you review them
         "include_unreviewed": False,
+        "auto_aoi": True,  # detect UI blocks (cards, buttons...) as areas of interest on screens without your own AOIs
     },
     "aois": {},  # {screen: [{name, x, y, w, h}]}  in screenshot pixels
     "tois": [],  # [{name, start_ms, end_ms, recordings: [optional list]}]

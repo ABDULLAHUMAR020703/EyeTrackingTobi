@@ -37,6 +37,25 @@ def _flann(desc):
     return m
 
 
+def ratio_matches(knn, ref_pts, ratio, same_px, ref_ids=None):
+    """Lowe ratio test that tolerates duplicates: the same screenshot spot is described at several
+    scales, so a 'second best' at (almost) the same position of the same screen is not a competitor."""
+    good = []
+    for m in knn:
+        if not m:
+            continue
+        a = m[0]
+        rival = None
+        for b in m[1:]:
+            other_screen = ref_ids is not None and ref_ids[b.trainIdx] != ref_ids[a.trainIdx]
+            if ref_pts is None or other_screen or np.hypot(*(ref_pts[b.trainIdx] - ref_pts[a.trainIdx])) > same_px:
+                rival = b
+                break
+        if rival is None or a.distance < ratio * rival.distance:
+            good.append(a)
+    return good
+
+
 def _signed_area(q):
     x, y = q[:, 0], q[:, 1]
     return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
@@ -97,6 +116,8 @@ class SiftMatcher:
         self.ref_flann = {i: _flann(refs[i].desc) for i in usable}
         self.all_ref = np.concatenate([np.full(len(refs[i].desc), i) for i in usable])
         self.global_flann = _flann(np.vstack([refs[i].desc for i in usable]))
+        self.all_pts = np.vstack([refs[i].pts for i in usable])
+        self.same_px = 0.012 * max(r.w for r in refs)
 
     def match(self, frame, gaze_xy, extra_refs=()) -> dict[int, Candidate]:
         c = self.cfg
@@ -109,16 +130,20 @@ class SiftMatcher:
             # hide the gaze marker that Pro Lab may have burned into the video
             mask = np.full(crop.shape[:2], 255, np.uint8)
             cv2.circle(mask, (int(gaze_xy[0] - x0), int(gaze_xy[1] - y0)), r, 0, -1)
-        kps, desc = self.sift.detectAndCompute(preprocess(crop, c["clahe"]), mask)
+        up = float(c.get("frame_upscale", 1.0))
+        g = preprocess(crop, c["clahe"])
+        if up != 1.0:
+            g = cv2.resize(g, None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
+            mask = cv2.resize(mask, None, fx=up, fy=up, interpolation=cv2.INTER_NEAREST) if mask is not None else None
+        kps, desc = self.sift.detectAndCompute(g, mask)
         if desc is None or len(kps) < c["min_inliers"]:
             return {}
-        fpts = np.array([k.pt for k in kps], np.float32) + np.float32([x0, y0])
+        fpts = np.array([k.pt for k in kps], np.float32) / up + np.float32([x0, y0])
 
         # 1) quick vote over all screens to choose which ones to check properly
         votes = np.zeros(len(self.refs))
-        for m in self.global_flann.knnMatch(desc, k=2):
-            if len(m) == 2 and m[0].distance < 0.8 * m[1].distance:
-                votes[self.all_ref[m[0].trainIdx]] += 1
+        for m in ratio_matches(self.global_flann.knnMatch(desc, k=3), self.all_pts, 0.8, self.same_px, self.all_ref):
+            votes[self.all_ref[m.trainIdx]] += 1
         cand_ids = set(np.argsort(-votes)[: c["top_k"]].tolist()) | set(extra_refs)
 
         # 2) per-screen matching + RANSAC homography
@@ -127,11 +152,7 @@ class SiftMatcher:
             if ri not in self.ref_flann:
                 continue
             ref = self.refs[ri]
-            good = [
-                m[0]
-                for m in self.ref_flann[ri].knnMatch(desc, k=2)
-                if len(m) == 2 and m[0].distance < c["ratio"] * m[1].distance
-            ]
+            good = ratio_matches(self.ref_flann[ri].knnMatch(desc, k=4), ref.pts, c["ratio"], 0.012 * ref.w)
             if len(good) < c["min_inliers"]:
                 continue
             ti = np.array([m.trainIdx for m in good])

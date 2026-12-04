@@ -19,3 +19,7 @@ def test_end_to_end(tmp_path):
     assert (out / "summary.csv").exists() and (out / "report.html").exists()
     assert list((out / "viz").glob("*/heatmap_duration.png"))
     assert list((out / "viz").glob("*/beeswarm.mp4"))
+    for f in ("consolidated/timeline.png", "consolidated/screen_flow.png", "consolidated/attention_per_screen.png",
+              "metrics_aoi_all_recordings.csv", "metrics_all_recordings.csv"):
+        assert (out / f).exists(), f
+    assert list((out / "consolidated" / "gaze_plot").glob("*.png"))

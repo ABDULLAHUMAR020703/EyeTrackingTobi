@@ -186,10 +186,21 @@ def process_recording(rec: dict, refs, sift: SiftMatcher, lg, cfg: dict):
                     best[fi] = d
             scores, raw, states = _decide(best, R, names, tcfg, rcfg["min_inliers"])
             conf, _ = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
-    src.close()
-    _, parts = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
+    conf, parts = _confidence(best, scores, raw, states, R, rcfg, twin, refs)
 
-    # 5) rows
+    # 5) rescue: align screenshots directly to frames that feature matching could not handle
+    tracked = {}
+    if cfg["tracking"]["enabled"]:
+        tracked = _track_rescue(fix, best, states, conf, refs, gaze, frames, cfg)
+        for i, (s, cd, tconf, ru) in tracked.items():
+            states[i] = raw[i] = s
+            best[i][s] = cd
+            conf[i] = tconf
+            parts[i] = dict(ru=ru, few=False, close=tconf < rcfg["min_confidence"])
+            changed.pop(i, None)
+    src.close()
+
+    # 6) rows
     out_rows, cand_rows = [], []
     for i in range(F):
         f = fix.iloc[i]
@@ -215,6 +226,8 @@ def process_recording(rec: dict, refs, sift: SiftMatcher, lg, cfg: dict):
             reasons.append(f"few matches ({inl})")
         if s < R and p["close"] and p["ru"] >= 0:
             reasons.append(f"close call vs '{names[p['ru']]}'")
+        elif s < R and p["close"] and i in tracked:
+            reasons.append("recovered by tracking, but not certain")
         if raw[i] != s:
             was = names[raw[i]] if raw[i] < R else "no screen"
             reasons.append(f"changed by temporal smoothing (frame alone said '{was}')")
@@ -275,3 +288,107 @@ def _confidence(best, scores, raw, states, R, rcfg, twin, refs):
                 conf[i] *= 0.5
         parts.append(p)
     return conf, parts
+
+
+def _track_rescue(fix, best, states, conf, refs, gaze, frames, cfg):
+    """Fixations without trustworthy geometry are aligned starting from the nearest confident neighbour.
+
+    Returns {fixation: (screen, Candidate, confidence, runner_up)} for the ones that pass all checks."""
+    from .track import ecc_align
+
+    tc, rcfg, mcfg = cfg["tracking"], cfg["review"], cfg["matching"]
+    F, R = len(fix), len(refs)
+    start = fix["start_ms"].to_numpy(float)
+    end = fix["end_ms"].to_numpy(float)
+
+    def solid(i):
+        s = int(states[i])
+        cd = best[i].get(s) if s < R else None
+        return cd is not None and cd.H is not None and conf[i] >= rcfg["min_confidence"] and cd.inliers >= rcfg["min_inliers"]
+
+    anchors = np.array([solid(i) for i in range(F)])
+    todo = {}
+    for i in range(F):
+        if anchors[i]:
+            continue
+        inits = []  # (screen, H0, time gap)
+        for step in (-1, 1):
+            j = i + step
+            while 0 <= j < F and not anchors[j]:
+                j += step
+            if not 0 <= j < F:
+                continue
+            gap = start[i] - end[j] if step < 0 else start[j] - end[i]
+            if gap > tc["max_gap_ms"]:
+                continue
+            sj = int(states[j])
+            inits.append((sj, best[j][sj].H, gap))
+            for lk in refs[sj].lookalikes:  # same layout: same alignment is a valid start
+                inits.append((lk, best[j][sj].H, gap))
+        for r, cd in best[i].items():  # the frame's own (weak) matches are good starting points too
+            if cd.H is not None:
+                inits.append((r, cd.H, 0.0))
+        if inits:
+            todo[i] = inits
+    if not todo:
+        return {}
+    out = {}
+    ids = sorted(todo)
+    pending = {i: {} for i in ids}  # fixation -> {screen: (cc, H)}
+    for frac in tc["samples"]:
+        ids = [i for i in ids if i not in out]
+        if not ids:
+            break
+        for fi, frame in frames(ids, frac, f"tracking rescue @{frac:.0%}"):
+            if frame is None:
+                continue
+            res = pending[fi]
+            for r, H0, _ in todo[fi]:
+                H, cc = ecc_align(frame, refs[r].image, H0, tuple(gaze[fi]), mcfg["mask_gaze_radius"], tc["work_height"], mcfg["min_screen_area_px"])
+                if H is not None and cc > res.get(r, (0.0, None))[0]:
+                    res[r] = (cc, H)
+            got = _track_decide(fi, res, todo[fi], refs, frame, gaze, mcfg, tc, rcfg)
+            if got is not None:
+                out[fi] = got
+    print(f"  tracking rescue: {len(out)} of {len(todo)} unmapped/uncertain fixations recovered")
+    return out
+
+
+def _track_decide(fi, res, inits, refs, frame, gaze, mcfg, tc, rcfg):
+    import cv2
+
+    if not res:
+        return None
+    order = sorted(res, key=lambda r: -res[r][0])
+    s = order[0]
+    cc, H = res[s]
+    if cc < tc["min_correlation"]:
+        return None
+    second = res[order[1]][0] if len(order) > 1 else 0.0
+    ru = order[1] if len(order) > 1 else -1
+    # identity: the best screen must clearly out-correlate every other candidate ...
+    margin = cc - second
+    id_conf = 1 - np.exp(-max(margin, 0) / tc["margin_scale"]) if len(order) > 1 else 0.9
+    # ... and look-alikes (same layout, small differences) are settled by the pixel check
+    rivals = sorted(r for r in res if r != s and r in refs[s].lookalikes)
+    if rivals:
+        cands = {r: Candidate(0.0, 0, 0, 0, 0, True, "tracked", res[r][1]) for r in [s] + rivals}
+        win, tm = twin_check(frame, s, rivals, cands, refs, tuple(gaze[fi]), mcfg["mask_gaze_radius"])
+        if win is None or win != s:
+            return None  # alignment and pixel check disagree: leave it unmapped rather than guess
+        id_conf = max(id_conf, 1 - np.exp(-tm / 0.08))
+    # a screen nobody nearby was on needs a much clearer win
+    near = {r for r, _, g in inits if g > 0}
+    if s not in near and margin < 2 * tc["margin_scale"]:
+        return None
+    geo_conf = float(np.clip((cc - tc["min_correlation"]) / (1 - tc["min_correlation"]) * 1.5 + 0.3, 0, 1))
+    tconf = float(id_conf * geo_conf)
+    try:
+        p = cv2.perspectiveTransform(np.float32([[gaze[fi]]]), np.linalg.inv(H))[0, 0]
+    except (cv2.error, np.linalg.LinAlgError):
+        return None
+    w, h = refs[s].w, refs[s].h
+    mx, my = mcfg["inside_margin_frac"] * w, mcfg["inside_margin_frac"] * h
+    inside = bool(-mx <= p[0] <= w + mx and -my <= p[1] <= h + my)
+    cd = Candidate(round(cc * 40, 2), 0, 0, float(p[0]), float(p[1]), inside, "tracked", H)
+    return s, cd, tconf, ru

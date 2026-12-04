@@ -35,6 +35,10 @@ matching:
   mask_gaze_radius: 40          # ignore the red gaze marker if it is burned into the video
   lightglue: false              # experimental deep-learning re-check of hard fixations (slow on CPU)
 
+tracking:
+  enabled: true                 # recover blurred frames by aligning from the nearest mapped fixation
+  max_gap_ms: 3000              # how far (in time) that neighbouring fixation may be
+
 temporal:
   switch_penalty: 8             # higher = fewer screen switches between fixations
   # transitions:                # optional: which screen can follow which (helps with similar screens)
@@ -44,7 +48,10 @@ temporal:
 review:
   min_confidence: 0.6           # raise for stricter review (fewer silent mistakes, more manual checks)
 
-# Areas of interest, in screenshot pixels (x, y = top-left corner)
+viz:
+  auto_aoi: true                # detect cards/buttons/banners as AOIs on screens without your own AOIs
+
+# Areas of interest, in screenshot pixels (x, y = top-left corner). Tip: start from output/aois_suggested.yaml
 aois:
   # 01_home:
   #   - {name: banner,     x: 0,  y: 140, w: 390, h: 120}

@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from .insights import dwell_chart, gaze_plot, screen_flow, timelines, write_auto_aois  # noqa: E402
 from .references import IMG_EXT, imread, imwrite  # noqa: E402
 
 
@@ -26,22 +27,44 @@ def _safe(s: str) -> str:
     return re.sub(r"[^\w\-.]+", "_", str(s))
 
 
+def _heat_lut():
+    # Tobii-like: transparent -> green -> yellow -> red
+    xs = np.linspace(0, 1, 256)
+    stops = [(0.0, (0, 200, 0)), (0.45, (0, 230, 255)), (1.0, (0, 0, 230))]  # BGR
+    lut = np.zeros((256, 3), np.float32)
+    for (a, ca), (b, cb) in zip(stops[:-1], stops[1:]):
+        m = (xs >= a) & (xs <= b)
+        t = ((xs[m] - a) / (b - a))[:, None]
+        lut[m] = np.array(ca) * (1 - t) + np.array(cb) * t
+    return lut
+
+
+_LUT = _heat_lut()
+
+
 def heatmap(img, pts, weights, sigma_frac):
-    h, w = img.shape[:2]
-    acc = np.zeros((h, w), np.float32)
-    for (x, y), wt in zip(pts, weights):
-        xi, yi = int(round(x)), int(round(y))
-        if 0 <= xi < w and 0 <= yi < h:
-            acc[yi, xi] += wt
+    acc = _density(img, pts, weights, sigma_frac)
     if acc.max() <= 0:
         return img.copy()
-    sigma = max(2.0, sigma_frac * w)
-    acc = cv2.GaussianBlur(acc, (0, 0), sigma)
-    acc /= acc.max()
-    color = cv2.applyColorMap((acc * 255).astype(np.uint8), cv2.COLORMAP_JET)
-    alpha = np.clip(acc * 1.4, 0, 0.7)[..., None]
-    alpha[acc < 0.04] = 0
+    color = _LUT[(acc * 255).astype(np.uint8)]
+    alpha = np.clip(np.power(acc, 0.6) * 0.8, 0, 0.78)[..., None]
+    alpha[acc < 0.03] = 0
     return (img * (1 - alpha) + color * alpha).astype(np.uint8)
+
+
+def with_scale(img, low="low", high="high"):
+    """Colour scale bar under a heatmap."""
+    w = img.shape[1]
+    s = max(0.6, w / 500.0)
+    bh = int(34 * s)
+    bar = np.full((bh, w, 3), 255, np.uint8)
+    x0, x1 = int(0.18 * w), int(0.82 * w)
+    grad = _LUT[np.linspace(0, 255, x1 - x0).astype(int)].astype(np.uint8)
+    bar[int(8 * s):int(20 * s), x0:x1] = grad[None, :, :]
+    fs, th = 0.4 * s, max(1, int(round(s)))
+    cv2.putText(bar, low, (int(0.02 * w), int(19 * s)), cv2.FONT_HERSHEY_SIMPLEX, fs, (60, 60, 60), th, cv2.LINE_AA)
+    cv2.putText(bar, high, (x1 + int(6 * s), int(19 * s)), cv2.FONT_HERSHEY_SIMPLEX, fs, (60, 60, 60), th, cv2.LINE_AA)
+    return np.vstack([img, bar])
 
 
 def scanpath(img, df):
@@ -248,7 +271,10 @@ def _consolidated(ok, visits, shots, cfg, out_dir):
         for k, im in ims.items():
             sheets[k].append((im, info))
             if n_f:
-                imwrite(cdir / k / f"{_safe(screen)}.png", _banner(im, info))
+                single = with_scale(im, "less", "most") if k != "opacity_map" else im
+                imwrite(cdir / k / f"{_safe(screen)}.png", _banner(single, info))
+        if n_f:
+            imwrite(cdir / "gaze_plot" / f"{_safe(screen)}.png", _banner(gaze_plot(img, g, sv), info))
         per_p = g.groupby("participant")["duration_ms"].sum()
         rows.append(dict(
             screen=screen, participants=n_p, visits=n_v, fixations=n_f,
@@ -263,6 +289,13 @@ def _consolidated(ok, visits, shots, cfg, out_dir):
         if sh is not None:
             imwrite(cdir / f"ALL_SCREENS_{k}.png", sh)
     pd.DataFrame(rows).to_csv(out_dir / "metrics_all_recordings.csv", index=False)
+    cdir.mkdir(parents=True, exist_ok=True)
+    if cfg["viz"].get("auto_aoi", True) or cfg.get("aois"):
+        write_auto_aois(ok, visits, shots, cfg, out_dir, imread, _safe)
+    if len(visits):
+        screen_flow(visits, out_dir)
+    if len(ok):
+        dwell_chart(ok, shots, out_dir)
 
 
 def make_all(cfg: dict) -> None:
@@ -311,6 +344,7 @@ def make_all(cfg: dict) -> None:
                                         ttff=float(np.median(ttffs)) if ttffs else np.nan)
             imwrite(d / "aoi_overview.png", aoi_overlay(img, aois[screen], stats))
     _consolidated(ok, visits, shots, cfg, out_dir)
+    timelines(df, visits, out_dir)
     write_metrics(df, cfg)
     from .report import write_report
 
@@ -339,6 +373,10 @@ def write_metrics(df: pd.DataFrame, cfg: dict) -> None:
     ).reset_index()
     summary["mapped_pct"] = (100 * summary["mapped"] / summary["fixations"]).round(1)
     summary["used_in_visuals"] = summary["recording"].map(ok.groupby("recording").size()).fillna(0).astype(int)
+    summary["used_pct"] = (100 * summary["used_in_visuals"] / summary["fixations"]).round(1)
+    if "method" in df:
+        tr = df[df["method"].astype(str).str.contains("tracked")].groupby("recording").size()
+        summary["recovered_by_tracking"] = summary["recording"].map(tr).fillna(0).astype(int)
     summary.to_csv(out_dir / "summary.csv", index=False)
 
     visits = screen_visits(df, cfg["visits"]["max_gap_ms"])

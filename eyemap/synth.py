@@ -64,16 +64,21 @@ def make_screens(rng, w=390, h=844):
     return screens
 
 
-def generate(out_dir, duration_s=60, fps=25, seed=1, size=(1280, 720), gaze_overlay=True, participants=2):
+def generate(out_dir, duration_s=60, fps=25, seed=1, size=(1280, 720), gaze_overlay=True, participants=2, hard=False):
+    """hard=True: closer to real footage - 1080p scene camera, phone small in the frame, motion blur,
+    screenshots exported from Figma at 3x."""
     out_dir = Path(out_dir)
     screens = make_screens(np.random.default_rng(1234))
     names = list(screens)
+    if hard:
+        size = (1920, 1080)
     for n, img in screens.items():
-        imwrite(out_dir / "screens" / f"{n}.png", img)
+        exp = cv2.resize(img, (img.shape[1] * 3, img.shape[0] * 3), interpolation=cv2.INTER_CUBIC) if hard else img
+        imwrite(out_dir / "screens" / f"{n}.png", exp)
     recs, total = [], 0
     for k in range(participants):
         pid = f"P{k + 1:02d}"
-        total += _record(out_dir / pid, screens, names, duration_s, fps, seed + k, size, gaze_overlay, pid)
+        total += _record(out_dir / pid, screens, names, duration_s, fps, seed + k, size, gaze_overlay, pid, hard)
         recs.append({"name": pid, "participant": pid, "video": f"{pid}/scenevideo.mp4", "gaze": f"{pid}/prolab_export.tsv"})
     cfg = {
         "references_dir": "screens",
@@ -89,7 +94,7 @@ def generate(out_dir, duration_s=60, fps=25, seed=1, size=(1280, 720), gaze_over
     return out_dir
 
 
-def _record(out_dir, screens, names, duration_s, fps, seed, size, gaze_overlay, pid):
+def _record(out_dir, screens, names, duration_s, fps, seed, size, gaze_overlay, pid, hard=False):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(seed)
@@ -126,7 +131,7 @@ def _record(out_dir, screens, names, duration_s, fps, seed, size, gaze_overlay, 
     def pose(tt):
         cx = W / 2 + 90 * np.sin(0.35 * tt) + 20 * np.sin(1.7 * tt)
         cy = H / 2 + 30 * np.sin(0.5 * tt + 1)
-        ph = 470 + 40 * np.sin(0.2 * tt)
+        ph = (330 + 50 * np.sin(0.2 * tt)) if hard else (470 + 40 * np.sin(0.2 * tt))
         pw = ph * sw / sh
         ang = np.deg2rad(7 * np.sin(0.45 * tt))
         top = 0.9 + 0.07 * np.sin(0.3 * tt + 2)  # keystone (tilt)
@@ -153,7 +158,7 @@ def _record(out_dir, screens, names, duration_s, fps, seed, size, gaze_overlay, 
                 rx, ry = float(rng.uniform(15, sw - 15)), float(rng.uniform(15, sh - 15))
             Hm, _ = pose(mid)
             fx, fy = cv2.perspectiveTransform(np.float32([[[rx, ry]]]), Hm)[0, 0].tolist()
-            tr = dict(screen=n, x=rx, y=ry)
+            tr = dict(screen=n, x=rx * (3 if hard else 1), y=ry * (3 if hard else 1))
         k += 1
         fix_spans.append((t, t + dur, fx, fy))
         ts = np.arange(np.ceil(t * hz), np.floor((t + dur) * hz) + 1) / hz
@@ -193,6 +198,10 @@ def _record(out_dir, screens, names, duration_s, fps, seed, size, gaze_overlay, 
                     break
         frame = cv2.convertScaleAbs(frame, alpha=1.12, beta=12)  # screen glare / over-exposure
         frame = cv2.GaussianBlur(frame, (0, 0), 1.1)
+        if hard and (0.5 + 0.5 * np.sin(1.3 * tt)) > 0.75:  # head turns: motion blur bursts
+            k = np.zeros((9, 9), np.float32)
+            k[4, :] = 1 / 9
+            frame = cv2.filter2D(frame, -1, k)
         frame = np.clip(frame + rng.normal(0, 4, frame.shape), 0, 255).astype(np.uint8)
         vw.write(frame)
     vw.release()

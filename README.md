@@ -124,6 +124,14 @@ Outputs in `output/`:
 | `metrics_toi.csv` | metrics inside your custom TOIs |
 | `summary.csv` | per recording: % mapped, off-screen, no screen, flagged, used in visuals |
 | `report.html` | **open this**: every visual and table on one page (works offline) |
+| `report.html` | everything below in one page: overview, data quality, combined maps, AOIs, per screen |
+| `consolidated/attention_per_screen.png` | seconds of attention per screen, split by participant |
+| `consolidated/timeline.png` | which screen each participant was on over time (grey ticks = unused fixations) |
+| `consolidated/screen_flow.png`, `screen_transitions.csv` | how often people went from one screen to the next |
+| `consolidated/gaze_plot/<screen>.png` | Tobii-style gaze plot: all visits, fixations numbered in order, colour = participant |
+| `consolidated/aoi_ranked/<screen>.png` | areas of interest ranked by share of viewing time, % of people, time to first look |
+| `metrics_aoi_all_recordings.csv` | the AOI numbers for every screen (auto-detected blocks, or your own `aois`) |
+| `aois_suggested.yaml` | the auto-detected blocks - copy into `aois:` in the config to rename/adjust them |
 | `consolidated/ALL_SCREENS_heatmap_duration.png` | **all recordings combined**: every screen's pooled heatmap on one sheet (also `_relative_duration`, `_count`, `opacity_map`) |
 | `consolidated/<type>/<screen>.png` | the combined map for one screen, labelled with participants / visits / fixations |
 | `metrics_all_recordings.csv` | per screen, all recordings pooled: participants, visits, fixations, dwell, share of time |
@@ -141,6 +149,21 @@ a guess. Set `viz: {include_unreviewed: true}` to include them anyway.
 
 Status values: `mapped` (on the screen) · `offscreen` (phone visible, gaze next to the screen) ·
 `no_screen` (phone not visible, e.g. looking away) · `no_geometry` (screen inferred from neighbours; always flagged).
+
+## Why is a fixation missing? (`eyemap diagnose`)
+
+```bat
+eyemap diagnose config.yaml
+```
+
+Prints, per recording, how many fixations were used, recovered by tracking, flagged, off the phone, or
+not recognised, plus per-screen numbers and hints (e.g. a screenshot that never matched the video).
+Numbers only, no images - safe to share.
+
+How fixations are recovered: feature matching (SIFT) handles sharp frames. Frames blurred by head
+movement are then *tracked*: starting from the nearest confidently mapped fixation, the screenshot is
+aligned to the blurred frame pixel-by-pixel. A result is only kept when the alignment is clearly better
+for one screen than for every other candidate (and, for look-alike screens, the pixel check agrees).
 
 ## Review the uncertain ones
 
