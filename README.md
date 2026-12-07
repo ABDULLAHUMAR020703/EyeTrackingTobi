@@ -174,6 +174,12 @@ eyemap remap config.yaml                # do it, then rebuild the visuals
 Fixations that are already mapped, and your review decisions, are kept. Progress is saved after each
 recording. `output/still_unmapped/` shows frames that could not be mapped, so you can see why.
 
+## Check accuracy (`eyemap check`)
+
+```
+eyemap check config.yaml        # then open output/check.html and click Right / Slightly off / Wrong
+```
+
 ## Review the uncertain ones
 
 Open `output/review.csv` (Excel works). Look at each `image`, and fill `correct_screen` with:

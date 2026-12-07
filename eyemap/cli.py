@@ -25,6 +25,10 @@ def main(argv=None):
     rm.add_argument("config")
     rm.add_argument("--sample", type=int, default=0, help="trial: try only N unmapped fixations and change nothing")
 
+    ck = sub.add_parser("check", help="accuracy check: random mapped fixations side by side with the video")
+    ck.add_argument("config")
+    ck.add_argument("-n", type=int, default=20)
+
     v = sub.add_parser("viz", help="rebuild visualisations and metrics from mapped_fixations.csv")
     v.add_argument("config")
 
@@ -71,6 +75,10 @@ def main(argv=None):
         cfg = load_config(args.config)
         if remap(cfg, args.sample) and not args.sample:
             make_all(cfg)
+    elif args.cmd == "check":
+        from .check import check
+
+        check(load_config(args.config), args.n)
     elif args.cmd == "viz":
         from .viz import make_all
 
