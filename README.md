@@ -165,6 +165,15 @@ movement are then *tracked*: starting from the nearest confidently mapped fixati
 aligned to the blurred frame pixel-by-pixel. A result is only kept when the alignment is clearly better
 for one screen than for every other candidate (and, for look-alike screens, the pixel check agrees).
 
+## Retry only the unmapped fixations (`eyemap remap`)
+
+```
+eyemap remap config.yaml --sample 300   # trial: how many more could be recovered? changes nothing
+eyemap remap config.yaml                # do it, then rebuild the visuals
+```
+Fixations that are already mapped, and your review decisions, are kept. Progress is saved after each
+recording. `output/still_unmapped/` shows frames that could not be mapped, so you can see why.
+
 ## Review the uncertain ones
 
 Open `output/review.csv` (Excel works). Look at each `image`, and fill `correct_screen` with:

@@ -290,7 +290,7 @@ def _confidence(best, scores, raw, states, R, rcfg, twin, refs):
     return conf, parts
 
 
-def _track_rescue(fix, best, states, conf, refs, gaze, frames, cfg):
+def _track_rescue(fix, best, states, conf, refs, gaze, frames, cfg, only=None):
     """Fixations without trustworthy geometry are aligned starting from the nearest confident neighbour.
 
     Returns {fixation: (screen, Candidate, confidence, runner_up)} for the ones that pass all checks."""
@@ -309,7 +309,7 @@ def _track_rescue(fix, best, states, conf, refs, gaze, frames, cfg):
     anchors = np.array([solid(i) for i in range(F)])
     todo = {}
     for i in range(F):
-        if anchors[i]:
+        if anchors[i] or (only is not None and i not in only):
             continue
         inits = []  # (screen, H0, time gap)
         for step in (-1, 1):

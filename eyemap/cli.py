@@ -1,4 +1,4 @@
-"""Command line: eyemap run | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
@@ -20,6 +20,10 @@ def main(argv=None):
 
     dg = sub.add_parser("diagnose", help="explain where fixations went and why a screen has little data (numbers only)")
     dg.add_argument("config")
+
+    rm = sub.add_parser("remap", help="retry only the unmapped fixations; mapped ones are kept")
+    rm.add_argument("config")
+    rm.add_argument("--sample", type=int, default=0, help="trial: try only N unmapped fixations and change nothing")
 
     v = sub.add_parser("viz", help="rebuild visualisations and metrics from mapped_fixations.csv")
     v.add_argument("config")
@@ -60,6 +64,13 @@ def main(argv=None):
         from .diagnose import diagnose
 
         diagnose(load_config(args.config))
+    elif args.cmd == "remap":
+        from .remap import remap
+        from .viz import make_all
+
+        cfg = load_config(args.config)
+        if remap(cfg, args.sample) and not args.sample:
+            make_all(cfg)
     elif args.cmd == "viz":
         from .viz import make_all
 
