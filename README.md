@@ -165,6 +165,20 @@ movement are then *tracked*: starting from the nearest confidently mapped fixati
 aligned to the blurred frame pixel-by-pixel. A result is only kept when the alignment is clearly better
 for one screen than for every other candidate (and, for look-alike screens, the pixel check agrees).
 
+## Straight from the glasses (Tobii Pro Glasses 3)
+
+Copy the recording folders (the ones holding `scenevideo.mp4`, `gazedata.gz` and `meta/`) into one folder and use
+
+```yaml
+auto:
+  recordings_dir: recordings     # one subfolder per recording, anywhere below this folder
+```
+
+No Pro Lab export is needed. The participant name comes from `meta/participant` (else the folder name).
+Fixations are computed with an I-VT velocity filter that follows the Pro Lab "Attention" preset
+(`gaze.glasses3` in the config), so counts will be close to, but not identical to, a Pro Lab export.
+`eyemap match config.yaml` lists the folders found, with video and gaze length as a sanity check.
+
 ## Retry only the unmapped fixations (`eyemap remap`)
 
 ```

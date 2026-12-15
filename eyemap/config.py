@@ -16,6 +16,8 @@ DEFAULTS: dict = {
         "format": "prolab_tsv",
         "timestamp_unit": "auto",  # auto | ms | us
         "columns": {},  # optional overrides, e.g. {"timestamp": "Recording timestamp [ms]"}
+        # glasses3: raw recording folders from Tobii Pro Glasses 3 (fixations are computed, see g3.py);
+        # optional tuning under "glasses3": {velocity_deg_s: 100, min_fixation_ms: 60, ...}
     },
     "matching": {
         "ref_width": 750,  # screenshots are resized to this width for feature extraction (any height)
@@ -103,7 +105,17 @@ def load_config(path: str | Path) -> dict:
     cfg["output_dir"] = res(cfg["output_dir"])
     cfg["recordings"] = cfg.get("recordings") or []
     cfg["_matches"] = None
-    if cfg.get("auto"):
+    cfg["_g3"] = None
+    if (cfg.get("auto") or {}).get("recordings_dir"):
+        # folders copied straight from the glasses: one subfolder per recording
+        from .g3 import scan
+
+        rdir = res(cfg["auto"]["recordings_dir"])
+        cfg["gaze"]["format"] = "glasses3"
+        recs, overview = scan(rdir, cfg["gaze"])
+        cfg["_g3"] = overview
+        cfg["recordings"] += recs
+    elif cfg.get("auto"):
         # folder of scene videos + one Pro Lab export with all recordings: pair them automatically
         from .discover import match_videos, recordings_from_matches
 

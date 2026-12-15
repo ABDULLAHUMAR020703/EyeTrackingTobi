@@ -77,6 +77,10 @@ def load_fixations(path: Path, gaze_cfg: dict, recording_filter: str | None = No
             if c not in df.columns:
                 raise KeyError(f"fixations_csv needs column '{c}'")
         fix = df[["start_ms", "duration_ms", "x", "y"]].apply(_num)
+    elif fmt == "glasses3":
+        from .g3 import fixations_from_folder
+
+        fix = fixations_from_folder(path, gaze_cfg)
     elif fmt == "prolab_tsv":
         fix = _load_prolab(path, gaze_cfg, recording_filter, participant_filter)
     else:

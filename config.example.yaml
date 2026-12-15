@@ -12,6 +12,10 @@ auto:
   # pairs:                       # only if a video can't be paired automatically:
   #   "some video.mp4": "Tabish Tariq"      # video file -> participant or recording name
 
+# OR, for Tobii Pro Glasses 3: recording folders copied straight from the glasses, no export needed
+# auto:
+#   recordings_dir: recordings    # one subfolder per recording (with scenevideo.mp4, gazedata.gz, meta/)
+
 # OR list recordings one by one (can be combined with auto):
 recordings:
   - name: P01

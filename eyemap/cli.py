@@ -58,7 +58,9 @@ def main(argv=None):
             make_all(cfg)
     elif args.cmd == "match":
         cfg = load_config(args.config)
-        if cfg["_matches"] is None:
+        if cfg["_g3"] is not None:
+            _show_matches(cfg)
+        elif cfg["_matches"] is None:
             print("No 'auto' section in the config; recordings are listed explicitly:")
             for r in cfg["recordings"]:
                 print(f"  {r['name']}: {r['video']}  <-  {r['gaze']}")
@@ -102,6 +104,18 @@ def main(argv=None):
 
 
 def _show_matches(cfg):
+    g3 = cfg.get("_g3")
+    if g3 is not None:
+        import pandas as pd
+
+        with pd.option_context("display.width", 200, "display.max_rows", 500):
+            print("\nRecording folders found:")
+            print(g3.to_string(index=False))
+        bad = g3[(g3["video_s"] - g3["gaze_s"]).abs() > 5]
+        if len(bad):
+            print(f"{len(bad)} recording(s) have a video and gaze data of clearly different length - please check them.")
+        print()
+        return
     m = cfg.get("_matches")
     if m is None:
         return
