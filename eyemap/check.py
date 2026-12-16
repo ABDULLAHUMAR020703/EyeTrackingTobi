@@ -50,7 +50,11 @@ def check(cfg: dict, n: int = 20, seed: int = 0) -> Path | None:
     recs = {r["name"]: r for r in cfg["recordings"]}
     items, k = [], 0
     for name, g in pick.groupby("recording", sort=False):
-        src = FrameSource(recs[name]["video"])
+        try:
+            src = FrameSource(recs[name]["video"])
+        except (IOError, KeyError) as e:
+            print(f"  Recording '{name}' skipped: cannot read its video ({e}).")
+            continue
         times = (g["start_ms"] + 0.5 * g["duration_ms"]).tolist()
         for j, frame in src.frames_at(times):
             row = g.iloc[j]
@@ -72,6 +76,9 @@ def check(cfg: dict, n: int = 20, seed: int = 0) -> Path | None:
             items.append(f'<div class="item"><b>{html.escape(caption)}</b><img src="check/{k:02d}.jpg">'
                          f'<div data-i="{k}">{_BUTTONS}</div></div>')
         src.close()
+    if not k:
+        print("No video frame could be read for the chosen fixations - nothing to check.")
+        return None
     page = out / "check.html"
     page.write_text(_PAGE.replace("@N@", str(k)).replace("@ITEMS@", "\n".join(items)), encoding="utf-8")
     print(f"{k} random mapped fixations written. Open: {page}")

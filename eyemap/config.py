@@ -4,6 +4,8 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+from .safeio import safe_name
+
 import yaml
 
 DEFAULTS: dict = {
@@ -140,4 +142,12 @@ def load_config(path: str | Path) -> dict:
         rec.setdefault("time_offset_ms", 0)
         rec.setdefault("recording_filter", None)
         rec.setdefault("participant_filter", None)
+    seen: dict = {}
+    for rec in cfg["recordings"]:                       # names identify recordings everywhere (CSV keys, output file names)
+        key = safe_name(rec["name"]).lower()            # file names are case-insensitive on Windows
+        if key in seen:
+            a, b = seen[key], str(rec["name"])
+            raise ValueError(f"Recordings '{a}' and '{b}' " + ("have the same name" if a == b else "would write the same output files")
+                             + "; give each recording a unique name.")
+        seen[key] = str(rec["name"])
     return cfg

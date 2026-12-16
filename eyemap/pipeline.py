@@ -19,13 +19,14 @@ from tqdm import tqdm
 from .gaze_io import load_fixations
 from .matcher import Candidate, SiftMatcher, make_lightglue
 from .references import load_references
+from .safeio import atomic_csv, carry_over_manual, print_restore_summary
 from .review import write_review
 from .temporal import viterbi
 from .verify import twin_check
 from .video import FrameSource
 
 
-def run(cfg: dict) -> pd.DataFrame:
+def run(cfg: dict, keep_manual: bool = True) -> pd.DataFrame:
     out_dir = Path(cfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -42,14 +43,37 @@ def run(cfg: dict) -> pd.DataFrame:
     elif str(lg_opt).lower() == "auto":
         lg = make_lightglue(refs, cfg["matching"])
 
-    rows, cands = [], []
+    rows, cands, skipped = [], [], {}
     for rec in cfg["recordings"]:
-        r, c = process_recording(rec, refs, sift, lg, cfg)
+        missing = [f"{k} file not found: {rec[k]}" for k in ("video", "gaze") if not Path(rec[k]).exists()]
+        if missing:
+            skipped[rec["name"]] = "; ".join(missing)
+            print(f"\nWARNING: recording '{rec['name']}' skipped - {skipped[rec['name']]}")
+            continue
+        try:
+            r, c = process_recording(rec, refs, sift, lg, cfg)
+        except (OSError, ValueError) as e:                    # unreadable video / export, or no rows for this recording: skip it, keep going
+            skipped[rec["name"]] = str(e)
+            print(f"\nWARNING: recording '{rec['name']}' skipped - {e}")
+            continue
+        if not len(r):
+            skipped[rec["name"]] = "no fixations"
+            print(f"\nWARNING: recording '{rec['name']}' has no fixations; skipped.")
+            continue
         rows.append(r)
         cands.append(c)
+    if not rows:
+        raise RuntimeError("No recording could be processed: " + "; ".join(f"'{k}': {v}" for k, v in skipped.items()))
     mapped = pd.concat(rows, ignore_index=True)
     candidates = pd.concat(cands, ignore_index=True)
-    mapped.to_csv(out_dir / "mapped_fixations.csv", index=False)
+    if skipped:                                               # never lose earlier results of a recording that is only temporarily unreadable
+        mapped, candidates, kept = _keep_previous(out_dir, mapped, candidates, set(skipped))
+        for name in kept:
+            print(f"  '{name}': its previous mapping was kept as it was.")
+        print(f"{len(skipped)} recording(s) were not re-mapped this time: {', '.join(skipped)}")
+    mapped, summary = carry_over_manual(out_dir / "mapped_fixations.csv", mapped, keep_manual)
+    print_restore_summary(summary, keep_manual)
+    atomic_csv(mapped, out_dir / "mapped_fixations.csv")
     candidates.to_csv(out_dir / "candidates.csv", index=False)
     write_review(mapped, cfg, refs)
 
@@ -75,6 +99,22 @@ def _decide(best, R, names, tcfg, min_inliers_visible=20):
     raw = np.where(visible | (scores.max(axis=1) >= tcfg["none_score"]), scores.argmax(axis=1), R) if F and R else np.full(F, R)
     states = viterbi(scores, names, tcfg, none_emit) if tcfg["enabled"] and F else raw
     return scores, raw, states
+
+
+def _keep_previous(out_dir: Path, mapped: pd.DataFrame, candidates: pd.DataFrame, names: set):
+    """Rows of recordings that could not be processed now are carried over unchanged from the previous run, if there was one."""
+    kept = []
+    mf, cf = out_dir / "mapped_fixations.csv", out_dir / "candidates.csv"
+    if mf.exists():
+        old = pd.read_csv(mf, keep_default_na=False, na_values=[""])
+        keep = old[old["recording"].astype(str).isin(names)]
+        if len(keep):
+            kept = sorted(set(keep["recording"].astype(str)))
+            mapped = pd.concat([mapped, keep], ignore_index=True)
+            if cf.exists():
+                oc = pd.read_csv(cf)
+                candidates = pd.concat([candidates, oc[oc["recording"].astype(str).isin(names)]], ignore_index=True)
+    return mapped, candidates, kept
 
 
 def process_recording(rec: dict, refs, sift: SiftMatcher, lg, cfg: dict):

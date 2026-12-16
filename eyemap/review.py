@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from .references import imwrite
+from .safeio import atomic_csv, backup_file, safe_name
 from .video import FrameSource
 
 
@@ -36,7 +37,11 @@ def write_review(mapped: pd.DataFrame, cfg: dict, refs) -> None:
 
     todo = rev.head(max_images)
     for rec_name, grp in todo.groupby("recording"):
-        src = FrameSource(recs[rec_name]["video"])
+        try:
+            src = FrameSource(recs[rec_name]["video"])
+        except (IOError, KeyError) as e:
+            print(f"  Recording '{rec_name}': no review images (cannot read its video: {e}).")
+            continue
         times = (grp["start_ms"] + 0.5 * grp["duration_ms"]).tolist()
         idx = grp.index.tolist()
         for k, frame in src.frames_at(times):
@@ -55,7 +60,7 @@ def write_review(mapped: pd.DataFrame, cfg: dict, refs) -> None:
             if row["runner_up"] in by_name:
                 panels.append(_thumb(by_name[row["runner_up"]].image, None, f"runner-up: {row['runner_up']}", color=(0, 165, 255)))
             sheet = np.hstack(panels)
-            name = f"{rec_name}_{int(row['fix_id']):05d}.jpg"
+            name = f"{safe_name(rec_name)}_{int(row['fix_id']):05d}.jpg"
             imwrite(img_dir / name, sheet, 85)
             rev.loc[idx[k], "image"] = f"review/{name}"
         src.close()
@@ -73,7 +78,13 @@ def apply_review(cfg: dict) -> pd.DataFrame:
     mapped = pd.read_csv(out_dir / "mapped_fixations.csv", keep_default_na=False, na_values=[""])
     rev = pd.read_csv(out_dir / "review.csv", dtype={"correct_screen": str}, keep_default_na=False)
     cands = pd.read_csv(out_dir / "candidates.csv")
-    mapped.to_csv(out_dir / "mapped_fixations.before_review.csv", index=False)
+    backup_file(out_dir / "mapped_fixations.csv", "before_review")
+    for col in ("screen", "status", "method", "runner_up", "review_reason"):   # an all-empty column loads as float, which cannot hold text
+        if col in mapped.columns:
+            mapped[col] = mapped[col].astype(object).where(mapped[col].notna(), "")
+    if "mapping_source" not in mapped.columns:
+        mapped["mapping_source"] = "auto"
+    mapped["mapping_source"] = mapped["mapping_source"].fillna("auto").astype(object)
     key = ["recording", "fix_id"]
     mapped = mapped.set_index(key)
     cands = cands.set_index(key + ["screen"])
@@ -100,8 +111,10 @@ def apply_review(cfg: dict) -> pd.DataFrame:
                 mapped.loc[k, "status"] = "no_geometry"
         mapped.loc[k, "needs_review"] = False
         mapped.loc[k, "review_reason"] = f"manually reviewed: {val}"
+        if val.lower() != "ok":                      # 'ok' keeps the automatic result; anything else is a hand decision
+            mapped.loc[k, "mapping_source"] = "manual"
         n += 1
     mapped = mapped.reset_index()
-    mapped.to_csv(out_dir / "mapped_fixations.csv", index=False)
-    print(f"Applied {n} review decisions. Backup: mapped_fixations.before_review.csv")
+    atomic_csv(mapped, out_dir / "mapped_fixations.csv")
+    print(f"Applied {n} review decisions. Backup: mapped_fixations.before_review*.csv")
     return mapped

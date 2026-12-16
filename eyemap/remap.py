@@ -21,6 +21,7 @@ from .gaze_io import load_fixations
 from .matcher import SiftMatcher
 from .pipeline import _confidence, _track_rescue
 from .references import imwrite, load_references
+from .safeio import atomic_csv, safe_name
 from .verify import twin_check
 from .video import FrameSource
 
@@ -193,8 +194,8 @@ def remap(cfg: dict, sample: int = 0) -> int:
         return 0
     mapped = pd.read_csv(mf, keep_default_na=False, na_values=[""])
     for col in ("screen", "status", "method", "runner_up", "review_reason"):
-        mapped[col] = mapped[col].fillna("").astype(object)
-    open_ = mapped["status"].isin(["no_screen", "no_geometry"]) & ~mapped["review_reason"].str.startswith("manually reviewed")
+        mapped[col] = mapped[col].astype(object).where(mapped[col].notna(), "")
+    open_ = mapped["status"].isin(["no_screen", "no_geometry"]) & ~mapped["review_reason"].str.startswith("manually")
     todo = mapped[open_]
     total = len(todo)
     if not total:
@@ -218,17 +219,21 @@ def remap(cfg: dict, sample: int = 0) -> int:
             continue
         print(f"\nRecording '{rec['name']}': retrying {len(ids)} fixations")
         rows = mapped[mapped["recording"] == rec["name"]]
-        new = _remap_recording(rec, rows, ids, refs, matchers, cfg)
+        try:
+            new = _remap_recording(rec, rows, ids, refs, matchers, cfg)
+        except OSError as e:
+            print(f"  Skipped: cannot read the files of this recording ({e}). Its fixations are unchanged.")
+            continue
         recovered += len(new)
         on_screen += sum(v["status"] == "mapped" for v in new.values())
         print(f"  recovered {len(new)} of {len(ids)}")
-        _still_unmapped_sheet(rec, rows, ids - set(new), out_dir / "still_unmapped" / f"{rec['name'].strip()}.jpg")
+        _still_unmapped_sheet(rec, rows, ids - set(new), out_dir / "still_unmapped" / f"{safe_name(rec['name'])}.jpg")
         if not sample and new:
             idx = {int(r.fix_id): i for i, r in rows.iterrows()}
             for fid, vals in new.items():
                 for k, v in vals.items():
                     mapped.at[idx[fid], k] = v
-            mapped.to_csv(mf, index=False)
+            atomic_csv(mapped, mf)
 
     took = time.time() - t0
     print(f"\nRecovered {recovered} of {len(todo)} tried ({100 * recovered / len(todo):.1f}%), "

@@ -1,4 +1,4 @@
-"""Command line: eyemap run | remap | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | check | fix | apply-fix | recover | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,8 @@ def main(argv=None):
     r = sub.add_parser("run", help="map all recordings, then build heatmaps/scanpaths/metrics")
     r.add_argument("config")
     r.add_argument("--no-viz", action="store_true")
+    r.add_argument("--discard-manual", action="store_true",
+                   help="start clean: do not put hand-made corrections (fix / apply-review) back after re-mapping")
 
     mt = sub.add_parser("match", help="show which video is paired with which recording (auto mode), without mapping")
     mt.add_argument("config")
@@ -28,6 +30,24 @@ def main(argv=None):
     ck = sub.add_parser("check", help="accuracy check: random mapped fixations side by side with the video")
     ck.add_argument("config")
     ck.add_argument("-n", type=int, default=20)
+
+    fx = sub.add_parser("fix", help="click-to-correct page: fix screen and position by hand (offline HTML)")
+    fx.add_argument("config")
+    fx.add_argument("--which", default="flagged", help="flagged, unmapped, random, screens=NAME,NAME (combine with commas)")
+    fx.add_argument("-n", type=int, default=60, help="how many for 'random'")
+    fx.add_argument("--seed", type=int, default=0)
+    fx.add_argument("--limit", type=int, default=0, help="cap the number of fixations shown (0 = all)")
+    fx.add_argument("--include-fixed", action="store_true", help="also show fixations you already fixed by hand")
+
+    af = sub.add_parser("apply-fix", help="apply corrections.csv from the fix page, then rebuild visualisations")
+    af.add_argument("config")
+    af.add_argument("--corrections", help="default: <output_dir>/corrections.csv")
+    af.add_argument("--allow-legacy", action="store_true",
+                    help="accept a file without start_ms (applied by fix_id alone - only if the mapping was not rebuilt since)")
+
+    rc = sub.add_parser("recover", help="re-apply hand decisions a re-run could not restore, only onto the very same fixation")
+    rc.add_argument("config")
+    rc.add_argument("--apply", action="store_true", help="apply the compatible ones (default: report only)")
 
     v = sub.add_parser("viz", help="rebuild visualisations and metrics from mapped_fixations.csv")
     v.add_argument("config")
@@ -53,7 +73,7 @@ def main(argv=None):
 
         cfg = load_config(args.config)
         _show_matches(cfg)
-        run(cfg)
+        run(cfg, keep_manual=not args.discard_manual)
         if not args.no_viz:
             make_all(cfg)
     elif args.cmd == "match":
@@ -81,6 +101,41 @@ def main(argv=None):
         from .check import check
 
         check(load_config(args.config), args.n)
+    elif args.cmd == "fix":
+        from .fix import fix
+
+        try:
+            fix(load_config(args.config), args.which, args.n, args.seed, args.limit, args.include_fixed)
+        except ValueError as e:
+            print(f"Error: {e}")
+            return 1
+    elif args.cmd == "apply-fix":
+        from pathlib import Path
+
+        from .fix import CorrectionError, apply_corrections
+        from .viz import make_all
+
+        cfg = load_config(args.config)
+        try:
+            res = apply_corrections(cfg, args.corrections or Path(cfg["output_dir"]) / "corrections.csv", args.allow_legacy)
+        except CorrectionError as e:
+            print(f"Error: {e}")
+            return 1
+        if res["applied"]:
+            make_all(cfg)
+    elif args.cmd == "recover":
+        from .fix import CorrectionError
+        from .recover import recover
+        from .viz import make_all
+
+        cfg = load_config(args.config)
+        try:
+            res = recover(cfg, args.apply)
+        except CorrectionError as e:
+            print(f"Error: {e}")
+            return 1
+        if res["applied"]:
+            make_all(cfg)
     elif args.cmd == "viz":
         from .viz import make_all
 

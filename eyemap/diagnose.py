@@ -18,7 +18,7 @@ def _reason_kind(r: str) -> str:
     for key, label in [("few matches", "few matches"), ("close call", "look-alike screens"),
                        ("temporal smoothing", "frame disagreed with neighbours"), ("screen changed", "screen changed mid-fixation"),
                        ("inferred from neighbouring", "screen known, position not"), ("tracking", "tracking not certain"),
-                       ("low confidence", "low confidence"), ("manually reviewed", "reviewed")]:
+                       ("low confidence", "low confidence"), ("manually", "reviewed")]:
         if key in r:
             return label
     return "other"

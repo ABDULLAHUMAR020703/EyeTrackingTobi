@@ -194,6 +194,79 @@ recording. `output/still_unmapped/` shows frames that could not be mapped, so yo
 eyemap check config.yaml        # then open output/check.html and click Right / Slightly off / Wrong
 ```
 
+## Fix screen and position by hand (`eyemap fix`)
+
+Use this when the automatic mapping is wrong or unsure: look-alike screens (receipts that differ by one word), screens that
+differ from the video (an ad banner, other amounts), or fixations that stayed unmapped. `eyemap check` only measures how
+accurate the mapping is; `eyemap fix` lets you **correct** it - both the screen and the position of the dot.
+
+```bat
+eyemap fix config.yaml --which flagged
+```
+
+`--which` (combine with commas): `flagged` (waiting for review), `unmapped` (no screen / no geometry),
+`screens=NAME,NAME` (every fixation currently on those screens, confident ones too), `random -n 60` (a reproducible sample,
+`--seed`). `--limit N` caps the batch. Fixations you already fixed by hand are skipped unless `--include-fixed`.
+
+This writes `output/fix.html` and `output/fix_assets/`. Open the file directly in a browser (double-click). It is a static page:
+no server, no internet, nothing leaves the laptop.
+
+- **Left:** the video frame (gaze in green), close-up or full frame. **Right:** the Figma screen with the red dot.
+- Pick another screen from the thumbnails (search box on top; orange = the pipeline's choice / runner-up).
+  Click the screen to place the dot, drag it to fine-tune, zoom with `+` / `-`.
+- **Accept** (`A`) saves this screen + this dot position. **None** (`N`) = no screen visible or off-screen.
+  **Skip** (`S`) leaves it unchanged. **Undo** (`Z`), arrows = previous / next. Shortcuts are off while you type in the search box.
+- Every Accept / None / Skip is saved at once in the browser (local storage), and restored when you reopen the same page.
+  If the browser blocks storage for local files, a red banner says so: then use *Export progress JSON* regularly, and the page
+  warns before you close it with unexported work. *Export progress JSON* can include the undo history (checkbox); *Import progress JSON* only accepts a file made from the same selection (history is validated like the decisions); the
+  whole file is checked first and a bad file changes nothing (the message names the row and the reason). A valid import is
+  merged into what you already have.
+- A fixation shows its state: *Not reviewed*, *Manually mapped*, *Marked none* or *Skipped*. Changing a saved decision asks first
+  and replaces it (never a duplicate). Moving the dot and then leaving the fixation without Accept asks before discarding.
+- *Download corrections.csv* writes `recording,fix_id,screen,ref_x,ref_y,start_ms` (only Accept and None; `none` is explicit; `start_ms` is required).
+  Coordinates are pixels of the original screenshot, whatever the window size or zoom (the same convention as `ref_x` / `ref_y`
+  in `mapped_fixations.csv`).
+
+**Back up your output folder before applying corrections to a real study**, e.g. `robocopy D:\Pulse\output D:\Pulse\output_backup /E`.
+Move `corrections.csv` into the `output` folder and run:
+
+```bat
+eyemap apply-fix config.yaml --corrections output\corrections.csv
+```
+
+The file is validated first (known recording and fixation, **`start_ms` still equal to the fixation's start time** - a stale file from before a re-run is rejected - known screen, coordinates inside the screenshot, no duplicates);
+if anything is wrong **nothing** is applied and every problem is listed. Otherwise `mapped_fixations.csv` is backed up
+(`mapped_fixations.before_fix.csv`; an earlier backup is never overwritten), replaced in one step (a crash cannot leave a
+half-written file; close the CSV in Excel first), marked `mapping_source = manual`, and all heatmaps and metrics are rebuilt.
+Applying the same file again changes nothing.
+
+**What protects hand decisions**
+- `eyemap remap` never touches them, and `eyemap diagnose` counts them as reviewed.
+- `fix_id` is only the position of a fixation in the start-time-sorted list. It is the same for identical input, but shifts
+  if the list changes (another gaze filter, an edited export). So a fixation is identified by its **recording, start time and
+  gaze position** (tolerance 1 ms / 1 px; the pipeline writes these unrounded, so a rebuild gives identical values).
+  `apply-fix` requires the `start_ms` of every correction and checks it against the mapping, so an old file can't land on shifted ids.
+  A hand-made file without `start_ms` is refused unless you pass `--allow-legacy` (it then applies by id alone and prints a warning).
+- `eyemap run` re-maps everything from scratch. Before it replaces `mapped_fixations.csv` it keeps a copy
+  (`mapped_fixations.before_run.csv`) and puts every hand decision (fix and apply-review) back onto the same fixation, then prints:
+  how many were restored (and which moved to another id), and which were **unmatched** (nothing like it exists any more),
+  **ambiguous** (several look-alike fixations, or two decisions for one fixation) or **rejected** (the id exists but is a different
+  fixation), each with its reason. `manual_restore_report.csv` has one row per decision. Nothing doubtful is ever restored.
+  `eyemap run config.yaml --discard-manual` starts clean instead (the copy and the list are still made).
+- Decisions that were not restored are kept in `manual_unrestored.csv`. After you change something (for example go back to the
+  earlier gaze filter) run `eyemap recover config.yaml`: it reports which of them now have exactly the same fixation in the mapping,
+  and writes `recovered_corrections.csv` for those (nothing else changes). `eyemap recover config.yaml --apply` applies them
+  (same checks, backup and atomic write as `apply-fix`) and removes them from the list.
+- If one recording cannot be processed in a re-run (video or export missing, no rows for it), `eyemap run` warns, skips it, finishes the
+  others, and keeps that recording's previous mapping and hand decisions untouched. Recording names must be unique, also as file names
+  (`Bob "B"` and `Bob 'B'` would write the same files, so the config is refused). Output file names never contain characters Windows forbids.
+- The fix page reports fixations it cannot show (video missing, or the time is past the end of the video) and says why per recording.
+- Don't run `fix` / `apply-fix` / `recover` while `remap` or `run` is still working on the same folder.
+
+**Browsers.** The page is plain HTML and JavaScript with no libraries. It has been tested in Chrome, opened as a local file.
+Other browsers (Edge, Firefox, Safari) have not been tested; if progress saving is blocked there, the banner appears and
+the JSON export/import is the way to keep your work.
+
 ## Review the uncertain ones
 
 Open `output/review.csv` (Excel works). Look at each `image`, and fill `correct_screen` with:
