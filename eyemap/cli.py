@@ -14,6 +14,8 @@ def main(argv=None):
     r = sub.add_parser("run", help="map all recordings, then build heatmaps/scanpaths/metrics")
     r.add_argument("config")
     r.add_argument("--no-viz", action="store_true")
+    r.add_argument("--fresh", action="store_true",
+                   help="map every recording again, ignoring results saved by an earlier (interrupted or finished) run")
     r.add_argument("--discard-manual", action="store_true",
                    help="start clean: do not put hand-made corrections (fix / apply-review) back after re-mapping")
 
@@ -73,7 +75,7 @@ def main(argv=None):
 
         cfg = load_config(args.config)
         _show_matches(cfg)
-        run(cfg, keep_manual=not args.discard_manual)
+        run(cfg, keep_manual=not args.discard_manual, fresh=args.fresh)
         if not args.no_viz:
             make_all(cfg)
     elif args.cmd == "match":

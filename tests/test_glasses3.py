@@ -40,3 +40,24 @@ def test_fixations_and_scan(tmp_path):
     assert (f["duration_ms"] > 300).all() and f["start_ms"].is_monotonic_increasing
     recs, overview = scan(tmp_path / "rec")
     assert len(recs) == 1 and recs[0]["name"] == "Test Person" and overview.iloc[0]["valid_gaze_pct"] > 95
+
+
+def test_scan_skips_a_recording_whose_eyes_were_never_tracked(tmp_path, capsys):
+    import pytest
+
+    good, bad = tmp_path / "rec" / "20261029T092304Z", tmp_path / "rec" / "20261028T064254Z"
+    _make(good)
+    _make(bad, name="Short test")
+    with gzip.open(bad / "gazedata.gz", "wt") as f:                       # 622 samples, none with a gaze point
+        for i in range(622):
+            f.write(json.dumps({"type": "gaze", "timestamp": i / 100, "data": {}}) + "\n")
+    recs, overview = scan(tmp_path / "rec")
+    assert [r["name"] for r in recs] == ["Test Person"]                   # the good one is still found
+    assert "skipping recording folder '20261028T064254Z'" in capsys.readouterr().out
+    assert overview["note"].fillna("").str.contains("SKIPPED").sum() == 1
+    only_bad = tmp_path / "rec2"
+    _make(only_bad / "20261028T064254Z")
+    with gzip.open(only_bad / "20261028T064254Z" / "gazedata.gz", "wt") as f:
+        f.write(json.dumps({"type": "gaze", "timestamp": 0.0, "data": {}}) + "\n")
+    with pytest.raises(ValueError, match="None of the recording folders"):
+        scan(only_bad)

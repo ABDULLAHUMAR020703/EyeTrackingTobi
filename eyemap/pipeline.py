@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from . import checkpoint
 from .gaze_io import load_fixations
 from .matcher import Candidate, SiftMatcher, make_lightglue
 from .references import load_references
@@ -26,7 +27,7 @@ from .verify import twin_check
 from .video import FrameSource
 
 
-def run(cfg: dict, keep_manual: bool = True) -> pd.DataFrame:
+def run(cfg: dict, keep_manual: bool = True, fresh: bool = False) -> pd.DataFrame:
     out_dir = Path(cfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -44,6 +45,7 @@ def run(cfg: dict, keep_manual: bool = True) -> pd.DataFrame:
         lg = make_lightglue(refs, cfg["matching"])
 
     rows, cands, skipped = [], [], {}
+    scr_hash, code = checkpoint.screens_hash(cfg["references_dir"]), checkpoint.code_hash()
     for rec in cfg["recordings"]:
         missing = [f"{k} file not found: {rec[k]}" for k in ("video", "gaze") if not Path(rec[k]).exists()]
         if missing:
@@ -51,7 +53,17 @@ def run(cfg: dict, keep_manual: bool = True) -> pd.DataFrame:
             print(f"\nWARNING: recording '{rec['name']}' skipped - {skipped[rec['name']]}")
             continue
         try:
-            r, c = process_recording(rec, refs, sift, lg, cfg)
+            fp = checkpoint.fingerprint(rec, cfg, scr_hash, code, lg is not None)
+            got, why = (None, "--fresh") if fresh else checkpoint.load(out_dir, rec["name"], fp)
+            if got:
+                r, c, when = got
+                print(f"\nRecording '{rec['name']}': {len(r)} fixations - reused the result saved {when} (nothing it depends on has changed)")
+            else:
+                if why not in ("no checkpoint", "--fresh"):
+                    print(f"\nRecording '{rec['name']}': saved result not reused ({why}); mapping it again.")
+                r, c = process_recording(rec, refs, sift, lg, cfg)
+                if len(r):
+                    checkpoint.save(out_dir, rec["name"], fp, r, c)
         except (OSError, ValueError) as e:                    # unreadable video / export, or no rows for this recording: skip it, keep going
             skipped[rec["name"]] = str(e)
             print(f"\nWARNING: recording '{rec['name']}' skipped - {e}")

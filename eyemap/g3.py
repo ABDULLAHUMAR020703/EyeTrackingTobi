@@ -227,10 +227,19 @@ def scan(root: Path, gcfg: dict | None = None):
         if counts[nm] > 1:  # same person recorded more than once
             seen[nm] = seen.get(nm, 0) + 1
             label = f"{nm} ({seen[nm]})"
-        t, _, _, total = read_gaze(f)
-        w, h, vdur = video_size(f)
+        try:
+            t, _, _, total = read_gaze(f)
+            w, h, vdur = video_size(f)
+        except (ValueError, OSError) as e:                    # unusable recording (e.g. eyes never tracked): skip it, keep the others
+            msg = str(e).split(". Structure")[0]
+            print(f"WARNING: skipping recording folder '{f.name}' - {msg}")
+            rows.append(dict(folder=f.name, participant=label, video_s=None, gaze_s=None, valid_gaze_pct=0.0,
+                             video_size="", note="SKIPPED: no usable gaze/video"))
+            continue
         recs.append(dict(name=label, participant=label, video=f / "scenevideo.mp4", gaze=f, recording_filter=None,
                          participant_filter=None, time_offset_ms=0))
         rows.append(dict(folder=f.name, participant=label, video_s=round(vdur, 1), gaze_s=round(float(t.max() - t.min()), 1),
                          valid_gaze_pct=round(100 * len(t) / total, 1), video_size=f"{w}x{h}"))
+    if not recs:
+        raise ValueError(f"None of the recording folders in {root} has usable gaze data and video.")
     return recs, pd.DataFrame(rows)

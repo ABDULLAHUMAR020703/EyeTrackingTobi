@@ -188,6 +188,17 @@ eyemap remap config.yaml                # do it, then rebuild the visuals
 Fixations that are already mapped, and your review decisions, are kept. Progress is saved after each
 recording. `output/still_unmapped/` shows frames that could not be mapped, so you can see why.
 
+## If a run is interrupted (resume)
+
+`eyemap run` saves each recording's result in `output/checkpoints/` as soon as that recording is finished. If you close the
+window, lose power, or press Ctrl+C, run the same command again: finished recordings are reused ("reused the result saved ...")
+and only the rest is mapped. A saved result is reused **only** if nothing it depends on has changed: the config's matching /
+review / temporal / tracking / gaze settings, every screenshot (by content), that recording's video and gaze files, its
+filters and time offset, and the mapping code itself (so after `update.bat` everything is mapped again). Otherwise it says
+why and maps that recording again. A damaged checkpoint is ignored the same way. `eyemap run config.yaml --fresh` ignores
+all saved results. Only a recording that was mid-way when it stopped is lost. Checkpoints stay on this computer (inside
+`output/`, which is never committed); delete the `checkpoints` folder any time to free the space.
+
 ## Check accuracy (`eyemap check`)
 
 ```
