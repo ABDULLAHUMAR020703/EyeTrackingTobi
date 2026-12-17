@@ -199,6 +199,16 @@ why and maps that recording again. A damaged checkpoint is ignored the same way.
 all saved results. Only a recording that was mid-way when it stopped is lost. Checkpoints stay on this computer (inside
 `output/`, which is never committed); delete the `checkpoints` folder any time to free the space.
 
+## Why are so many fixations unmapped? (`eyemap why`)
+
+`eyemap diagnose` says how many fixations found no screen, but not whether the phone was out of view or simply not recognised.
+`eyemap why config.yaml` writes `output/why.html`: a sample of unmapped frames (spread evenly over the recordings; `-n 60` for
+more, `--recording NAME` to look at one recording, e.g. one that mapped nothing). For each, tap what is happening:
+*no phone in view*, *phone tiny / blurry / covered*, *phone clear but not one of my screens*, *phone clear and it IS one of my screens*,
+or *can't tell* (keys 1-5 work too). Answers are saved in the browser while you work. **Copy summary** puts a counts-only table
+(per recording and answer) on the clipboard, safe to share; **Download answers** saves them as CSV. It changes nothing in the results.
+The pictures are written to `output/why/` and stay on this computer.
+
 ## Check accuracy (`eyemap check`)
 
 ```

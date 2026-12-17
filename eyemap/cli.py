@@ -1,4 +1,4 @@
-"""Command line: eyemap run | remap | check | fix | apply-fix | recover | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | check | why | fix | apply-fix | recover | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
@@ -28,6 +28,12 @@ def main(argv=None):
     rm = sub.add_parser("remap", help="retry only the unmapped fixations; mapped ones are kept")
     rm.add_argument("config")
     rm.add_argument("--sample", type=int, default=0, help="trial: try only N unmapped fixations and change nothing")
+
+    wy = sub.add_parser("why", help="tap-to-answer page for UNMAPPED frames: no phone / blurry / screen missing / should have mapped")
+    wy.add_argument("config")
+    wy.add_argument("-n", type=int, default=45, help="how many frames to show (spread over the recordings)")
+    wy.add_argument("--seed", type=int, default=0)
+    wy.add_argument("--recording", default=None, help="only this recording (exact name), e.g. one that mapped nothing")
 
     ck = sub.add_parser("check", help="accuracy check: random mapped fixations side by side with the video")
     ck.add_argument("config")
@@ -99,6 +105,10 @@ def main(argv=None):
         cfg = load_config(args.config)
         if remap(cfg, args.sample) and not args.sample:
             make_all(cfg)
+    elif args.cmd == "why":
+        from .why import why
+
+        why(load_config(args.config), args.n, args.seed, args.recording)
     elif args.cmd == "check":
         from .check import check
 
