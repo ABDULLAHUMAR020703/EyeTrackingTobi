@@ -301,7 +301,10 @@ def _consolidated(ok, visits, shots, cfg, out_dir):
 def make_all(cfg: dict) -> None:
     out_dir = Path(cfg["output_dir"])
     df = pd.read_csv(out_dir / "mapped_fixations.csv", keep_default_na=False, na_values=[""])
-    shots = {p.stem: p for p in Path(cfg["references_dir"]).iterdir() if p.suffix.lower() in IMG_EXT}
+    from .equate import all_grabbed
+
+    hidden = all_grabbed(cfg)                                  # screens made from a participant's own video are only stand-ins for Figma screens
+    shots = {p.stem: p for p in Path(cfg["references_dir"]).iterdir() if p.suffix.lower() in IMG_EXT and p.stem not in hidden}
     ok = usable(df, cfg["viz"].get("include_unreviewed", False))
     visits = screen_visits(df, cfg["visits"]["max_gap_ms"])
     viz_dir = out_dir / "viz"

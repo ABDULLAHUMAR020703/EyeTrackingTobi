@@ -64,7 +64,10 @@ def diagnose(cfg: dict) -> None:
             print(f"  {n:6d}  {k}")
 
     print("\n=== Per screen ===")
-    shots = sorted(p for p in Path(cfg["references_dir"]).iterdir() if p.suffix.lower() in IMG_EXT)
+    from .equate import all_grabbed
+
+    hidden = all_grabbed(cfg)
+    shots = sorted(p for p in Path(cfg["references_dir"]).iterdir() if p.suffix.lower() in IMG_EXT and p.stem not in hidden)
     cands = out / "candidates.csv"
     cdf = pd.read_csv(cands) if cands.exists() else None
     min_inl = cfg["review"]["min_inliers"]

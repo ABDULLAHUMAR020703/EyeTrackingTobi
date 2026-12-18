@@ -16,10 +16,10 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from . import checkpoint
+from . import checkpoint, equate
 from .gaze_io import load_fixations
 from .matcher import Candidate, SiftMatcher, make_lightglue
-from .references import load_references
+from .refsets import RefSets
 from .safeio import atomic_csv, carry_over_manual, print_restore_summary
 from .review import write_review
 from .temporal import viterbi
@@ -38,21 +38,10 @@ def run(cfg: dict, keep_manual: bool = True, fresh: bool = False, only: list | N
             print("Note: there is no earlier mapping yet, so the other recordings will be missing from the results until you run them.")
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    print(f"Loading screenshots from {cfg['references_dir']} ...")
-    refs = load_references(cfg["references_dir"], cfg["matching"])
-    print(f"  {len(refs)} screens: {', '.join(r.name for r in refs)}")
-    sift = SiftMatcher(refs, cfg["matching"])
-    lg_opt = cfg["matching"]["lightglue"]
-    lg = None
-    if lg_opt is True or str(lg_opt).lower() == "true":
-        from .matcher import LightGlueMatcher
-
-        lg = LightGlueMatcher(refs, cfg["matching"])  # fail loudly if explicitly requested
-    elif str(lg_opt).lower() == "auto":
-        lg = make_lightglue(refs, cfg["matching"])
+    sets = RefSets(cfg)
 
     rows, cands, skipped, not_selected = [], [], {}, []
-    scr_hash, code = checkpoint.screens_hash(cfg["references_dir"]), checkpoint.code_hash()
+    code = checkpoint.code_hash()
     for rec in cfg["recordings"]:
         if only is not None and rec["name"] not in only:
             not_selected.append(rec["name"])                  # --only: leave this recording's earlier result exactly as it is
@@ -63,7 +52,9 @@ def run(cfg: dict, keep_manual: bool = True, fresh: bool = False, only: list | N
             print(f"\nWARNING: recording '{rec['name']}' skipped - {skipped[rec['name']]}")
             continue
         try:
-            fp = checkpoint.fingerprint(rec, cfg, scr_hash, code, lg is not None)
+            rs = sets.get(rec["name"])
+            refs, sift, lg = rs.refs, rs.sift, rs.lg
+            fp = checkpoint.fingerprint(rec, cfg, rs.hash, code, lg is not None)
             got, why = (None, "--fresh") if fresh else checkpoint.load(out_dir, rec["name"], fp)
             if got:
                 r, c, when = got
@@ -99,11 +90,15 @@ def run(cfg: dict, keep_manual: bool = True, fresh: bool = False, only: list | N
             print(f"{len(not_selected)} recording(s) left as they were (--only): {', '.join(not_selected)}")
         if skipped:
             print(f"{len(skipped)} recording(s) were not re-mapped this time: {', '.join(skipped)}")
+    mapped, moved = equate.apply_to_mapped(cfg, mapped)       # participants' own screens -> the Figma screens they stand for
+    if moved:
+        print("\nScreens made from a participant's own video were put onto their Figma screens:")
+        equate.print_summary(moved)
     mapped, summary = carry_over_manual(out_dir / "mapped_fixations.csv", mapped, keep_manual)
     print_restore_summary(summary, keep_manual)
     atomic_csv(mapped, out_dir / "mapped_fixations.csv")
     candidates.to_csv(out_dir / "candidates.csv", index=False)
-    write_review(mapped, cfg, refs)
+    write_review(mapped, cfg, list({r.name: r for rs in sets.cache.values() for r in rs.refs}.values()))
 
     print("\nResult:")
     print(mapped.groupby(["recording", "status"]).size().unstack(fill_value=0).to_string())

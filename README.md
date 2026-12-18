@@ -237,8 +237,27 @@ eyemap run config.yaml --only "NAME"
 `--apply` straightens each marked screen into a rectangular PNG in the screens folder (the whole file is checked first; nothing is
 written if anything is wrong; an existing screen is never replaced unless `--overwrite`). `run --only NAME [NAME ...]` maps just those
 recordings against all screens and leaves every other recording's result exactly as it was (hand decisions are kept as always).
-Positions for such a participant are on *their* screenshots, so areas of interest drawn for the Figma screens do not apply to them
-and their per-screen numbers are separate screens in the metrics.
+At this point that participant's dots are on *their* screens. To get them onto the Figma screens (so heatmaps, scan paths, AOIs and
+metrics are consistent and no extra screens appear), pair them up:
+
+```bat
+eyemap equate config.yaml --recording "NAME"
+```
+Open `output/equate.html`. For each screen made from the video, choose the **same screen in Figma** (thumbnail strip; the page suggests
+the one the name starts with). Keep **Same layout (scale to fit)** if both are laid out alike. If the layouts differ, choose **Align with
+points** and click the **same spot on both pictures, alternating left, right, left, right** (at least 4 pairs, spread over the screen).
+**No Figma equivalent** keeps a screen as a screen of its own. Press **Confirm** on each card, **Download equate_answers.json**, move it
+into the output folder, then:
+
+```bat
+eyemap equate config.yaml --recording "NAME" --apply
+```
+The whole file is checked first (nothing is stored if anything is wrong); `mapped_fixations.csv` is backed up
+(`.before_equate`) and every fixation of that recording on a made-from-video screen is moved onto its Figma screen, with its position
+converted (a column `screen_original` remembers where it came from; a dot that falls outside the Figma screen becomes *off-screen*).
+The pairing is stored in `output/equivalents.json`, so `eyemap run` and `eyemap remap` convert automatically from then on, and
+repeating `--apply` changes nothing. The stand-in screens are used **only** when mapping that participant's recording (so they can
+never change anyone else's result) and are hidden from the visuals, `diagnose` and the `fix` page's screen picker.
 
 ## Check accuracy (`eyemap check`)
 

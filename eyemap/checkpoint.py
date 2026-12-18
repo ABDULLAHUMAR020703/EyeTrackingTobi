@@ -45,10 +45,10 @@ def code_hash() -> str:
     return h.hexdigest()
 
 
-def screens_hash(folder: Path) -> str:
+def screens_hash(folder: Path, exclude=()) -> str:
     h = hashlib.sha256()
     for p in sorted(Path(folder).iterdir()):
-        if p.suffix.lower() in IMG_EXT:
+        if p.suffix.lower() in IMG_EXT and p.stem not in set(exclude):
             h.update(p.name.encode() + b"\0" + _sha(p.read_bytes()).encode())
     return h.hexdigest()
 

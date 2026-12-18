@@ -18,7 +18,9 @@ import pandas as pd
 from tqdm import tqdm
 
 from .gaze_io import load_fixations
+from . import equate
 from .matcher import SiftMatcher
+from .refsets import RefSets
 from .pipeline import _confidence, _track_rescue
 from .references import imwrite, load_references
 from .safeio import atomic_csv, safe_name
@@ -205,10 +207,8 @@ def remap(cfg: dict, sample: int = 0) -> int:
         todo = todo.sample(sample, random_state=0)
     print(f"{total} fixations are unmapped; trying {len(todo)} of them. Already mapped ones are not touched.")
 
-    refs = load_references(cfg["references_dir"], cfg["matching"])
     mcfg = cfg["matching"]
-    matchers = {"normal": SiftMatcher(refs, mcfg),
-                "zoom": SiftMatcher(refs, dict(mcfg, roi_size=600, frame_upscale=2.0))}
+    sets = RefSets(cfg)
     if not sample:
         mapped.to_csv(out_dir / f"mapped_fixations.before_remap_{time.strftime('%Y%m%d_%H%M%S')}.csv", index=False)
 
@@ -220,6 +220,10 @@ def remap(cfg: dict, sample: int = 0) -> int:
         print(f"\nRecording '{rec['name']}': retrying {len(ids)} fixations")
         rows = mapped[mapped["recording"] == rec["name"]]
         try:
+            rs = sets.get(rec["name"])
+            if "matchers" not in rs.extra:
+                rs.extra["matchers"] = {"normal": rs.sift, "zoom": SiftMatcher(rs.refs, dict(mcfg, roi_size=600, frame_upscale=2.0))}
+            refs, matchers = rs.refs, rs.extra["matchers"]
             new = _remap_recording(rec, rows, ids, refs, matchers, cfg)
         except OSError as e:
             print(f"  Skipped: cannot read the files of this recording ({e}). Its fixations are unchanged.")
@@ -233,6 +237,7 @@ def remap(cfg: dict, sample: int = 0) -> int:
             for fid, vals in new.items():
                 for k, v in vals.items():
                     mapped.at[idx[fid], k] = v
+            mapped, _ = equate.apply_to_mapped(cfg, mapped)          # a participant's own screens -> their Figma screens
             atomic_csv(mapped, mf)
 
     took = time.time() - t0

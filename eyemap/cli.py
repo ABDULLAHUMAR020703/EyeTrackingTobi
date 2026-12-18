@@ -1,8 +1,9 @@
-"""Command line: eyemap run | remap | check | why | probe | grab | fix | apply-fix | recover | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | check | why | probe | grab | equate | fix | apply-fix | recover | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .config import load_config
 
@@ -44,6 +45,13 @@ def main(argv=None):
     gb.add_argument("--apply", nargs="?", const="", default=None, metavar="grabs.json",
                     help="cut the marked screens out of the video and save them in the screens folder (default file: <output>/grabs.json)")
     gb.add_argument("--overwrite", action="store_true", help="replace a screen file that already has that name")
+
+    eq = sub.add_parser("equate", help="say which of a participant's own screens is which Figma screen, so results use only the Figma screens")
+    eq.add_argument("config")
+    eq.add_argument("--recording", required=True, help="exact recording name the grabbed screens belong to")
+    eq.add_argument("--screens", nargs="+", metavar="NAME", help="names of the grabbed screens (default: those in output/grabs.json)")
+    eq.add_argument("--apply", nargs="?", const="", default=None, metavar="equate_answers.json",
+                    help="check the downloaded file, store the pairing and convert that recording's dots (default file: <output>/equate_answers.json)")
 
     pr = sub.add_parser("probe", help="compare a badly mapped recording with a good one: frame quality + matching under a few settings (numbers only)")
     pr.add_argument("config")
@@ -137,6 +145,23 @@ def main(argv=None):
             else:
                 grab_apply(cfg, args.recording, args.apply or None, args.overwrite)
         except (ValueError, GrabError) as e:
+            print(f"Error: {e}")
+            return 1
+    elif args.cmd == "equate":
+        from .equate import EquateError, equate_apply, equate_page
+
+        cfg = load_config(args.config)
+        try:
+            if args.apply is None:
+                equate_page(cfg, args.recording, args.screens)
+            else:
+                from .viz import make_all
+
+                res = equate_apply(cfg, args.recording, args.apply or None)
+                if res["moved"] and (Path(cfg["output_dir"]) / "mapped_fixations.csv").exists():
+                    make_all(cfg)
+                    print(f"Visualisations rebuilt in {Path(cfg['output_dir']) / 'viz'}  |  open {Path(cfg['output_dir']) / 'report.html'}")
+        except (ValueError, EquateError) as e:
             print(f"Error: {e}")
             return 1
     elif args.cmd == "probe":

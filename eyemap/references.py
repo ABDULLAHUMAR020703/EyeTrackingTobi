@@ -56,9 +56,10 @@ class Reference:
         return self.image.shape[0]
 
 
-def load_references(folder: Path, mcfg: dict) -> list[Reference]:
+def load_references(folder: Path, mcfg: dict, exclude=()) -> list[Reference]:
+    """exclude: screen names (file stems) to leave out, e.g. screens made from one participant's video that other recordings must not see."""
     folder = Path(folder)
-    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMG_EXT)
+    files = sorted(p for p in folder.iterdir() if p.suffix.lower() in IMG_EXT and p.stem not in set(exclude))
     if not files:
         raise FileNotFoundError(f"No screenshots found in {folder}")
     sift = cv2.SIFT_create(nfeatures=mcfg["ref_features"])

@@ -66,7 +66,10 @@ def read_mapped(path: Path) -> pd.DataFrame:
 
 
 def reference_images(cfg: dict) -> dict:
-    return {p.stem: p for p in sorted(Path(cfg["references_dir"]).iterdir()) if p.suffix.lower() in IMG_EXT}
+    from .equate import all_grabbed
+
+    hidden = all_grabbed(cfg)          # stand-in screens made from a participant's video are never offered: always pick the Figma screen
+    return {p.stem: p for p in sorted(Path(cfg["references_dir"]).iterdir()) if p.suffix.lower() in IMG_EXT and p.stem not in hidden}
 
 
 def select(mapped: pd.DataFrame, which: str, screen_names, n: int = 60, seed: int = 0,
