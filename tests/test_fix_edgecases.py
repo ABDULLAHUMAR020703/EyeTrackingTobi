@@ -438,3 +438,25 @@ def test_temporarily_unreadable_recording_keeps_its_previous_results(multi, tmp_
     cem = after[after.recording == "Cem Öz"].reset_index(drop=True)
     assert len(cem) == len(before) and (cem.mapping_source == "manual").sum() == 1                  # rows and the hand decision are still there
     assert set(after.recording) == set(m.recording)
+
+
+def test_fix_can_be_limited_to_one_recording(multi, tmp_path):
+    from eyemap.fix import select
+
+    cfg, mapped, _ = multi
+    m = mapped.copy()
+    m["status"] = "no_screen"                                                    # everything unmapped, in four recordings
+    every = select(m, "unmapped", list(reference_images(cfg)))
+    one = select(m, "unmapped", list(reference_images(cfg)), recording="Cem Öz")
+    assert set(every["recording"]) == set(m["recording"]) and len(set(every["recording"])) == 4
+    assert set(one["recording"]) == {"Cem Öz"} and len(one) == int((m.recording == "Cem Öz").sum())
+    out = tmp_path / "o"
+    out.mkdir()
+    m.to_csv(out / "mapped_fixations.csv", index=False)
+    cfg2 = dict(cfg, output_dir=str(out))
+    with pytest.raises(ValueError, match="Unknown recording"):
+        fix(cfg2, which="unmapped", recording="nobody")
+    page = fix(cfg2, which="unmapped", recording="Cem Öz", limit=10)
+    import json
+    data = json.loads(re.search(r"const DATA=(\{.*?\});\n", page.read_text(encoding="utf-8"), re.S).group(1))
+    assert {i["recording"] for i in data["items"]} == {"Cem Öz"} and len(data["items"]) <= 10

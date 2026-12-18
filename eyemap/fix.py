@@ -70,12 +70,12 @@ def reference_images(cfg: dict) -> dict:
 
 
 def select(mapped: pd.DataFrame, which: str, screen_names, n: int = 60, seed: int = 0,
-           limit: int = 0, include_fixed: bool = False, order=None) -> pd.DataFrame:
+           limit: int = 0, include_fixed: bool = False, order=None, recording: str | None = None) -> pd.DataFrame:
     modes, screens = parse_which(which)
     unknown = [s for s in screens if s not in set(screen_names)]
     if unknown:
         raise ValueError(f"Unknown screen(s): {', '.join(unknown)}. Available: {', '.join(sorted(screen_names))}")
-    m = mapped
+    m = mapped if recording is None else mapped[mapped["recording"].astype(str) == recording]
     fixed = m["review_reason"].str.startswith(MANUAL)
     ok = np.isfinite(m["gaze_x"].astype(float)) & np.isfinite(m["gaze_y"].astype(float))
     if not include_fixed:
@@ -399,7 +399,8 @@ def _circle(img, p, r=22):
     cv2.circle(img, p, 3, (0, 255, 0), -1, cv2.LINE_AA)
 
 
-def fix(cfg: dict, which: str = "flagged", n: int = 60, seed: int = 0, limit: int = 0, include_fixed: bool = False):
+def fix(cfg: dict, which: str = "flagged", n: int = 60, seed: int = 0, limit: int = 0, include_fixed: bool = False,
+        recording: str | None = None):
     """Write output/fix.html for the chosen fixations. Returns the page path (or None)."""
     out = Path(cfg["output_dir"])
     mf = out / "mapped_fixations.csv"
@@ -416,7 +417,9 @@ def fix(cfg: dict, which: str = "flagged", n: int = 60, seed: int = 0, limit: in
         print(f"No screenshots found in {cfg['references_dir']} - the page needs the reference screens.")
         return None
     order = [r["name"] for r in cfg["recordings"]]
-    sel = select(mapped, which, shots.keys(), n, seed, limit, include_fixed, order)
+    if recording is not None and recording not in order:
+        raise ValueError(f"Unknown recording '{recording}'. Available: {', '.join(order)}")
+    sel = select(mapped, which, shots.keys(), n, seed, limit, include_fixed, order, recording)
     if not len(sel):
         print("Nothing to review for that selection (manually fixed fixations are skipped unless --include-fixed).")
         return None

@@ -52,6 +52,7 @@ def main(argv=None):
     fx.add_argument("--seed", type=int, default=0)
     fx.add_argument("--limit", type=int, default=0, help="cap the number of fixations shown (0 = all)")
     fx.add_argument("--include-fixed", action="store_true", help="also show fixations you already fixed by hand")
+    fx.add_argument("--recording", default=None, help="only this recording (exact name), e.g. one the pipeline could not map")
 
     af = sub.add_parser("apply-fix", help="apply corrections.csv from the fix page, then rebuild visualisations")
     af.add_argument("config")
@@ -127,7 +128,7 @@ def main(argv=None):
         from .fix import fix
 
         try:
-            fix(load_config(args.config), args.which, args.n, args.seed, args.limit, args.include_fixed)
+            fix(load_config(args.config), args.which, args.n, args.seed, args.limit, args.include_fixed, args.recording)
         except ValueError as e:
             print(f"Error: {e}")
             return 1

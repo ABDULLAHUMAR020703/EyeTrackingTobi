@@ -235,7 +235,8 @@ eyemap fix config.yaml --which flagged
 
 `--which` (combine with commas): `flagged` (waiting for review), `unmapped` (no screen / no geometry),
 `screens=NAME,NAME` (every fixation currently on those screens, confident ones too), `random -n 60` (a reproducible sample,
-`--seed`). `--limit N` caps the batch. Fixations you already fixed by hand are skipped unless `--include-fixed`.
+`--seed`). `--limit N` caps the batch. `--recording NAME` (exact name) shows only that recording, e.g. one the pipeline could not map:
+`eyemap fix config.yaml --which unmapped --recording "NAME" --limit 300`. Fixations you already fixed by hand are skipped unless `--include-fixed`.
 
 This writes `output/fix.html` and `output/fix_assets/`. Open the file directly in a browser (double-click). It is a static page:
 no server, no internet, nothing leaves the laptop.
