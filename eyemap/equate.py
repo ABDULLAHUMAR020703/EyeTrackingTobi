@@ -22,6 +22,7 @@ from .references import IMG_EXT, imread, imwrite
 from .safeio import atomic_csv, backup_file, safe_name
 
 FILE = "equivalents.json"          # what is stored and used by run / remap
+ANSWERS_ORIENT = "orient_answers.json"
 ANSWERS = "equate_answers.json"    # what the page downloads (kept apart so a new download never overwrites earlier pairings)
 MODES = ("scale", "points", "separate")
 MAX_SIDE = 1400

@@ -71,7 +71,7 @@ window.addEventListener('mouseup',()=>{drag=-1;});
 $('reset').onclick=()=>{pts=[];draw();};$('prev').onclick=()=>show(idx-1);$('next').onclick=()=>show(idx+1);$('sl').oninput=e=>show(parseInt(e.target.value,10));
 document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type==='text')return;if(e.ctrlKey||e.metaKey||e.altKey)return;
  if(e.key==='ArrowLeft'){show(idx-1);e.preventDefault();}else if(e.key==='ArrowRight'){show(idx+1);e.preventDefault();}else if(e.key==='Escape'){pts=[];draw();}});
-function convexOk(q){let s=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4],c=q[(i+2)%4];const z=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);if(z===0)return false;const sg=z>0?1:-1;if(s===0)s=sg;else if(s!==sg)return false;}return true;}
+function convexOk(q){let s=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4],c=q[(i+2)%4];const z=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);if(z<=0)return false;}return true;}
 function renderList(){const ul=$('list');ul.innerHTML='';grabs.forEach((g,k)=>{const li=document.createElement('li');li.textContent=(k+1)+'. '+g.name+'  (frame at '+mmss(g.t_ms)+') ';
  const b=document.createElement('button');b.textContent='delete';b.onclick=()=>{grabs.splice(k,1);persist();renderList();};li.appendChild(b);ul.appendChild(li);});}
 function say(t,bad){$('msg').textContent=t;$('msg').style.color=bad?'#c22':'#161';}
@@ -79,7 +79,7 @@ $('save').onclick=()=>{const name=$('nm').value.trim();
  if(pts.length!==4)return say('Click all 4 corners first.',true);
  if(!name)return say('Type a name for this screen.',true);
  if([...name].some(c=>'\\\\/:*?"<>|'.includes(c)))return say('The name cannot contain  \\\\ / : * ? " < > |',true);
- if(!convexOk(pts))return say('The corners must go top-left, top-right, bottom-right, bottom-left, without crossing.',true);
+ if(!convexOk(pts))return say('The corners must go top-left, top-right, bottom-right, bottom-left (clockwise, as you look at the picture), without crossing. Going the other way round gives a mirrored screen.',true);
  if(grabs.some(g=>g.name.toLowerCase()===name.toLowerCase()))return say('You already saved a screen with this name.',true);
  if(DATA.existing.some(n=>n.toLowerCase()===name.toLowerCase()))return say('A screen with this name already exists in your screens folder: choose another name.',true);
  grabs.push({name:name,t_ms:DATA.frames[idx].t_ms,corners:pts.map(p=>[+p[0].toFixed(5),+p[1].toFixed(5)])});persist();renderList();
@@ -194,7 +194,7 @@ def _order_ok(p: np.ndarray) -> bool:
         return float(a[0] * b[1] - a[1] * b[0])
 
     z = [cross(p[(i + 1) % 4] - p[i], p[(i + 2) % 4] - p[(i + 1) % 4]) for i in range(4)]
-    return all(v > 0 for v in z) or all(v < 0 for v in z)
+    return all(v > 0 for v in z)           # clockwise on the picture; anticlockwise would give a mirror image
 
 
 def grab_apply(cfg: dict, recording: str, path: Path | None = None, overwrite: bool = False) -> list[Path]:

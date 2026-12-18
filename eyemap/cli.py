@@ -46,6 +46,12 @@ def main(argv=None):
                     help="cut the marked screens out of the video and save them in the screens folder (default file: <output>/grabs.json)")
     gb.add_argument("--overwrite", action="store_true", help="replace a screen file that already has that name")
 
+    orr = sub.add_parser("orient", help="turn / mirror screens made with `grab` that came out sideways, upside down or mirrored")
+    orr.add_argument("config")
+    orr.add_argument("--recording", required=True)
+    orr.add_argument("--screens", nargs="+", metavar="NAME")
+    orr.add_argument("--apply", nargs="?", const="", default=None, metavar="orient_answers.json")
+
     eq = sub.add_parser("equate", help="say which of a participant's own screens is which Figma screen, so results use only the Figma screens")
     eq.add_argument("config")
     eq.add_argument("--recording", required=True, help="exact recording name the grabbed screens belong to")
@@ -145,6 +151,19 @@ def main(argv=None):
             else:
                 grab_apply(cfg, args.recording, args.apply or None, args.overwrite)
         except (ValueError, GrabError) as e:
+            print(f"Error: {e}")
+            return 1
+    elif args.cmd == "orient":
+        from .equate import EquateError
+        from .orient import orient_apply, orient_page
+
+        cfg = load_config(args.config)
+        try:
+            if args.apply is None:
+                orient_page(cfg, args.recording, args.screens)
+            else:
+                orient_apply(cfg, args.recording, args.apply or None)
+        except (ValueError, EquateError) as e:
             print(f"Error: {e}")
             return 1
     elif args.cmd == "equate":

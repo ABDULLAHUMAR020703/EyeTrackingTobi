@@ -237,6 +237,18 @@ eyemap run config.yaml --only "NAME"
 `--apply` straightens each marked screen into a rectangular PNG in the screens folder (the whole file is checked first; nothing is
 written if anything is wrong; an existing screen is never replaced unless `--overwrite`). `run --only NAME [NAME ...]` maps just those
 recordings against all screens and leaves every other recording's result exactly as it was (hand decisions are kept as always).
+**Screens that came out sideways, upside down or mirrored** (clicking the corners in another order turns them; going anticlockwise
+mirrors them; `grab` now refuses an anticlockwise order): fix them *before* mapping with
+
+```bat
+eyemap orient config.yaml --recording "NAME"
+```
+Open `output/orient.html`: each grabbed screen sits beside its Figma screen. Use *Turn left / Turn right / Mirror* until the left looks
+exactly like the right, press *It is right: confirm*, download `orient_answers.json`, move it into `output`, then
+`eyemap orient config.yaml --recording "NAME" --apply`. The files are changed in place (originals kept in `output/orient_backup`, a
+repeat is refused), pairings made for those screens are removed, and you then run `eyemap run config.yaml --only "NAME"` again,
+because positions found on a wrongly turned screen are meaningless.
+
 At this point that participant's dots are on *their* screens. To get them onto the Figma screens (so heatmaps, scan paths, AOIs and
 metrics are consistent and no extra screens appear), pair them up:
 
