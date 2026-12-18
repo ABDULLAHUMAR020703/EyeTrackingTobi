@@ -217,6 +217,29 @@ features, whether the gaze lies inside the frame) and tries the matcher under a 
 instead of the crop around the gaze, and enlarged. It prints a table of numbers only and changes nothing. If the whole-frame or
 enlarged variants map much more than the configured one, change `matching.roi_size` / `matching.frame_upscale` in the config.
 
+## A participant's phone looks different from Figma (`eyemap grab` + `run --only`)
+
+If one recording maps almost nothing although the phone is clear in the video (another phone, dark mode, text size, app
+version), make reference screens from **that recording's own video**:
+
+```bat
+eyemap grab config.yaml --recording "NAME"
+```
+Open `output/grab.html` (offline; frames from the video, one every 2 s, `--every 1` for more). On a frame where the phone is clear,
+click the 4 corners of the phone **screen** (top-left, top-right, bottom-right, bottom-left; drag to adjust), type a name
+(e.g. `Home screen - NAME`), **Save this screen**. Repeat for each screen you need, then **Download grabs.json** and move it into the
+output folder. Then:
+
+```bat
+eyemap grab config.yaml --recording "NAME" --apply
+eyemap run config.yaml --only "NAME"
+```
+`--apply` straightens each marked screen into a rectangular PNG in the screens folder (the whole file is checked first; nothing is
+written if anything is wrong; an existing screen is never replaced unless `--overwrite`). `run --only NAME [NAME ...]` maps just those
+recordings against all screens and leaves every other recording's result exactly as it was (hand decisions are kept as always).
+Positions for such a participant are on *their* screenshots, so areas of interest drawn for the Figma screens do not apply to them
+and their per-screen numbers are separate screens in the metrics.
+
 ## Check accuracy (`eyemap check`)
 
 ```

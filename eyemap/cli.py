@@ -1,4 +1,4 @@
-"""Command line: eyemap run | remap | check | why | probe | fix | apply-fix | recover | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | check | why | probe | grab | fix | apply-fix | recover | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,8 @@ def main(argv=None):
     r.add_argument("--no-viz", action="store_true")
     r.add_argument("--fresh", action="store_true",
                    help="map every recording again, ignoring results saved by an earlier (interrupted or finished) run")
+    r.add_argument("--only", nargs="+", metavar="NAME",
+                   help="map only these recordings (exact names); every other recording keeps its earlier result unchanged")
     r.add_argument("--discard-manual", action="store_true",
                    help="start clean: do not put hand-made corrections (fix / apply-review) back after re-mapping")
 
@@ -34,6 +36,14 @@ def main(argv=None):
     wy.add_argument("-n", type=int, default=45, help="how many frames to show (spread over the recordings)")
     wy.add_argument("--seed", type=int, default=0)
     wy.add_argument("--recording", default=None, help="only this recording (exact name), e.g. one that mapped nothing")
+
+    gb = sub.add_parser("grab", help="make reference screens from one recording's own video (for a phone that looks different from Figma)")
+    gb.add_argument("config")
+    gb.add_argument("--recording", required=True, help="exact recording name")
+    gb.add_argument("--every", type=float, default=2.0, help="seconds between the frames shown in the page")
+    gb.add_argument("--apply", nargs="?", const="", default=None, metavar="grabs.json",
+                    help="cut the marked screens out of the video and save them in the screens folder (default file: <output>/grabs.json)")
+    gb.add_argument("--overwrite", action="store_true", help="replace a screen file that already has that name")
 
     pr = sub.add_parser("probe", help="compare a badly mapped recording with a good one: frame quality + matching under a few settings (numbers only)")
     pr.add_argument("config")
@@ -88,7 +98,12 @@ def main(argv=None):
 
         cfg = load_config(args.config)
         _show_matches(cfg)
-        run(cfg, keep_manual=not args.discard_manual, fresh=args.fresh)
+        names = [r["name"] for r in cfg["recordings"]]
+        bad = [n for n in (args.only or []) if n not in names]
+        if bad:
+            print(f"Error: unknown recording(s) for --only: {', '.join(bad)}. Available: {', '.join(names)}")
+            return 1
+        run(cfg, keep_manual=not args.discard_manual, fresh=args.fresh, only=args.only)
         if not args.no_viz:
             make_all(cfg)
     elif args.cmd == "match":
@@ -112,6 +127,18 @@ def main(argv=None):
         cfg = load_config(args.config)
         if remap(cfg, args.sample) and not args.sample:
             make_all(cfg)
+    elif args.cmd == "grab":
+        from .grab import GrabError, grab_apply, grab_page
+
+        cfg = load_config(args.config)
+        try:
+            if args.apply is None:
+                grab_page(cfg, args.recording, args.every)
+            else:
+                grab_apply(cfg, args.recording, args.apply or None, args.overwrite)
+        except (ValueError, GrabError) as e:
+            print(f"Error: {e}")
+            return 1
     elif args.cmd == "probe":
         from .probe import probe
 

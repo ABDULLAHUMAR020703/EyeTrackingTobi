@@ -27,8 +27,15 @@ from .verify import twin_check
 from .video import FrameSource
 
 
-def run(cfg: dict, keep_manual: bool = True, fresh: bool = False) -> pd.DataFrame:
+def run(cfg: dict, keep_manual: bool = True, fresh: bool = False, only: list | None = None) -> pd.DataFrame:
     out_dir = Path(cfg["output_dir"])
+    names_all = [r["name"] for r in cfg["recordings"]]
+    if only is not None:
+        bad = [n for n in only if n not in names_all]
+        if bad:
+            raise ValueError(f"Unknown recording(s) for --only: {', '.join(bad)}. Available: {', '.join(names_all)}")
+        if not (out_dir / "mapped_fixations.csv").exists():
+            print("Note: there is no earlier mapping yet, so the other recordings will be missing from the results until you run them.")
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     print(f"Loading screenshots from {cfg['references_dir']} ...")
@@ -44,9 +51,12 @@ def run(cfg: dict, keep_manual: bool = True, fresh: bool = False) -> pd.DataFram
     elif str(lg_opt).lower() == "auto":
         lg = make_lightglue(refs, cfg["matching"])
 
-    rows, cands, skipped = [], [], {}
+    rows, cands, skipped, not_selected = [], [], {}, []
     scr_hash, code = checkpoint.screens_hash(cfg["references_dir"]), checkpoint.code_hash()
     for rec in cfg["recordings"]:
+        if only is not None and rec["name"] not in only:
+            not_selected.append(rec["name"])                  # --only: leave this recording's earlier result exactly as it is
+            continue
         missing = [f"{k} file not found: {rec[k]}" for k in ("video", "gaze") if not Path(rec[k]).exists()]
         if missing:
             skipped[rec["name"]] = "; ".join(missing)
@@ -78,11 +88,17 @@ def run(cfg: dict, keep_manual: bool = True, fresh: bool = False) -> pd.DataFram
         raise RuntimeError("No recording could be processed: " + "; ".join(f"'{k}': {v}" for k, v in skipped.items()))
     mapped = pd.concat(rows, ignore_index=True)
     candidates = pd.concat(cands, ignore_index=True)
-    if skipped:                                               # never lose earlier results of a recording that is only temporarily unreadable
-        mapped, candidates, kept = _keep_previous(out_dir, mapped, candidates, set(skipped))
+    if skipped or not_selected:                               # never lose earlier results of a recording that was not (re)processed now
+        mapped, candidates, kept = _keep_previous(out_dir, mapped, candidates, set(skipped) | set(not_selected))
+        rank = {n: i for i, n in enumerate(names_all)}
+        mapped = mapped.assign(_r=mapped["recording"].map(lambda r: rank.get(str(r), 10**6))).sort_values("_r", kind="stable").drop(columns="_r").reset_index(drop=True)
+        candidates = candidates.assign(_r=candidates["recording"].map(lambda r: rank.get(str(r), 10**6))).sort_values("_r", kind="stable").drop(columns="_r").reset_index(drop=True)
         for name in kept:
             print(f"  '{name}': its previous mapping was kept as it was.")
-        print(f"{len(skipped)} recording(s) were not re-mapped this time: {', '.join(skipped)}")
+        if not_selected:
+            print(f"{len(not_selected)} recording(s) left as they were (--only): {', '.join(not_selected)}")
+        if skipped:
+            print(f"{len(skipped)} recording(s) were not re-mapped this time: {', '.join(skipped)}")
     mapped, summary = carry_over_manual(out_dir / "mapped_fixations.csv", mapped, keep_manual)
     print_restore_summary(summary, keep_manual)
     atomic_csv(mapped, out_dir / "mapped_fixations.csv")
