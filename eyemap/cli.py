@@ -1,4 +1,4 @@
-"""Command line: eyemap run | remap | check | why | fix | apply-fix | recover | viz | apply-review | validate | synth"""
+"""Command line: eyemap run | remap | check | why | probe | fix | apply-fix | recover | viz | apply-review | validate | synth"""
 from __future__ import annotations
 
 import argparse
@@ -34,6 +34,12 @@ def main(argv=None):
     wy.add_argument("-n", type=int, default=45, help="how many frames to show (spread over the recordings)")
     wy.add_argument("--seed", type=int, default=0)
     wy.add_argument("--recording", default=None, help="only this recording (exact name), e.g. one that mapped nothing")
+
+    pr = sub.add_parser("probe", help="compare a badly mapped recording with a good one: frame quality + matching under a few settings (numbers only)")
+    pr.add_argument("config")
+    pr.add_argument("--recording", required=True, help="the recording that maps badly (exact name)")
+    pr.add_argument("--compare", default=None, help="a recording that maps well (default: the one with most mapped fixations)")
+    pr.add_argument("-n", type=int, default=40, help="fixations sampled per recording")
 
     ck = sub.add_parser("check", help="accuracy check: random mapped fixations side by side with the video")
     ck.add_argument("config")
@@ -105,6 +111,10 @@ def main(argv=None):
         cfg = load_config(args.config)
         if remap(cfg, args.sample) and not args.sample:
             make_all(cfg)
+    elif args.cmd == "probe":
+        from .probe import probe
+
+        probe(load_config(args.config), args.recording, args.compare, args.n)
     elif args.cmd == "why":
         from .why import why
 

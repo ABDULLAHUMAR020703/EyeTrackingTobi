@@ -209,6 +209,14 @@ or *can't tell* (keys 1-5 work too). Answers are saved in the browser while you 
 (per recording and answer) on the clipboard, safe to share; **Download answers** saves them as CSV. It changes nothing in the results.
 The pictures are written to `output/why/` and stay on this computer.
 
+## One recording maps badly (`eyemap probe`)
+
+`eyemap probe config.yaml --recording "NAME"` samples fixations from that recording and from the recording that maps best
+(`--compare NAME` to choose another, `-n 60` for a bigger sample), measures the video frames (sharpness, brightness, image
+features, whether the gaze lies inside the frame) and tries the matcher under a few settings: as configured, whole frame
+instead of the crop around the gaze, and enlarged. It prints a table of numbers only and changes nothing. If the whole-frame or
+enlarged variants map much more than the configured one, change `matching.roi_size` / `matching.frame_upscale` in the config.
+
 ## Check accuracy (`eyemap check`)
 
 ```
